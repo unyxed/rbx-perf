@@ -6,9 +6,12 @@ import { fileURLToPath } from "node:url";
 import type { DeviceAdapter } from "../adapters/device-adapter.js";
 import { BridgeState } from "../bridge/bridge-server.js";
 import { analyzeSession } from "../core/analyze-service.js";
+import { auditSession } from "../core/audit-service.js";
 import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { PresetStore } from "../core/presets.js";
+import { lookupScope } from "../core/scope-kb.js";
 import type { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION, type BridgeHeartbeatPayload } from "../core/types.js";
 import { startWatchSession, type WatchController, type WatchEvent } from "../core/watch-service.js";
@@ -18,6 +21,7 @@ export interface UiDeps {
   adapter: DeviceAdapter;
   store: SessionStore;
   parserRegistry: ParserRegistry;
+  presetStore?: PresetStore;
   bridge?: BridgeState;
 }
 
@@ -87,6 +91,7 @@ export function createUiServer(deps: UiDeps): Server {
   const publicDir = resolveAssetDir("public");
   const vendorDir = resolveAssetDir("vendor/libmp/1.1");
   const bridge = deps.bridge ?? new BridgeState();
+  const presetStore = deps.presetStore ?? new PresetStore(deps.store.rootDir);
 
   let activeWatch: { controller: WatchController; sessionId: string } | null = null;
   const sseClients = new Set<ServerResponse>();
@@ -115,9 +120,9 @@ export function createUiServer(deps: UiDeps): Server {
         res.end(html);
         return;
       }
-      if (method === "GET" && (pathname === "/styles.css" || pathname === "/app.js")) {
+      if (method === "GET" && (pathname === "/styles.css" || pathname === "/app.js" || pathname === "/favicon.svg")) {
         const file = pathname.slice(1);
-        const ext = file.endsWith(".css") ? ".css" : ".js";
+        const ext = file.endsWith(".css") ? ".css" : file.endsWith(".svg") ? ".svg" : ".js";
         const content = await readFile(join(publicDir, file), "utf8");
         res.writeHead(200, { "Content-Type": MIME[ext] });
         res.end(content);
@@ -144,6 +149,75 @@ export function createUiServer(deps: UiDeps): Server {
         const devCheck = checks.find((c) => c.id === "adb.device" && c.status === "pass");
         const deviceId = typeof devCheck?.data?.serial === "string" ? devCheck.data.serial : null;
         sendJson(res, 200, buildDoctorReport(deps.adapter.kind, checks, deviceId));
+        return;
+      }
+
+      // API: budget presets CRUD
+      if (method === "GET" && pathname === "/api/presets") {
+        const presets = await presetStore.listPresets();
+        sendJson(res, 200, { schemaVersion: SCHEMA_VERSION, presets });
+        return;
+      }
+      if (method === "POST" && pathname === "/api/presets") {
+        const body = await readBodyJson(req);
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          sendJson(res, 400, { error: "Field 'name' is required." });
+          return;
+        }
+        const preset = await presetStore.upsertPreset({
+          slug: typeof body.slug === "string" ? body.slug : undefined,
+          name,
+          description: typeof body.description === "string" ? body.description : undefined,
+          minFpsAvg: typeof body.minFpsAvg === "number" ? body.minFpsAvg : 30,
+          minFpsLow1Pct: typeof body.minFpsLow1Pct === "number" ? body.minFpsLow1Pct : 20,
+          maxGpuMs: typeof body.maxGpuMs === "number" ? body.maxGpuMs : 22,
+          maxHitchMs: typeof body.maxHitchMs === "number" ? body.maxHitchMs : 60,
+          maxHitchesPerMin: typeof body.maxHitchesPerMin === "number" ? body.maxHitchesPerMin : 4,
+          maxTempC: typeof body.maxTempC === "number" ? body.maxTempC : 40,
+          scopeBudgets:
+            body.scopeBudgets && typeof body.scopeBudgets === "object"
+              ? (body.scopeBudgets as Record<string, number>)
+              : {},
+        });
+        sendJson(res, 200, preset);
+        return;
+      }
+      const presetDeleteMatch = pathname.match(/^\/api\/presets\/([^/]+)$/);
+      if (method === "DELETE" && presetDeleteMatch?.[1]) {
+        const slug = decodeURIComponent(presetDeleteMatch[1]);
+        if (!isSafeSegment(slug)) {
+          sendJson(res, 400, { error: "Invalid preset slug" });
+          return;
+        }
+        const deleted = await presetStore.deletePreset(slug);
+        if (!deleted) {
+          sendJson(res, 404, { error: "Preset not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, deleted: slug });
+        return;
+      }
+
+      // API: scope knowledge lookup
+      if (method === "GET" && pathname === "/api/scopes/lookup") {
+        const name = reqUrl.searchParams.get("name") ?? "";
+        sendJson(res, 200, lookupScope(name));
+        return;
+      }
+
+      // API: automated session audit against preset
+      const auditMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/audit$/);
+      if (method === "GET" && auditMatch?.[1]) {
+        const sessionId = decodeURIComponent(auditMatch[1]);
+        if (!isSafeSegment(sessionId)) {
+          sendJson(res, 400, { error: "Invalid session ID" });
+          return;
+        }
+        const presetSlug = reqUrl.searchParams.get("preset") ?? undefined;
+        const preset = await presetStore.getPreset(presetSlug);
+        const report = await auditSession(deps.store, sessionId, preset);
+        sendJson(res, 200, report);
         return;
       }
 

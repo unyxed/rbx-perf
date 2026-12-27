@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>rbx-perf — Mobile Profiling Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -242,6 +243,9 @@
               <select id="session-select" class="select wide"></select>
             </div>
             <div class="toolbar-group">
+              <label class="label" for="preset-select">Budget</label>
+              <select id="preset-select" class="select"></select>
+              <button id="btn-new-preset" class="btn btn-ghost" type="button">+ Preset</button>
               <div class="segmented">
                 <button id="btn-mode-clusters" class="seg-btn active" type="button">Clusters</button>
                 <button id="btn-mode-timeline" class="seg-btn" type="button">Timeline</button>
@@ -249,6 +253,8 @@
               <button id="btn-reparse" class="btn btn-secondary" type="button">Re-parse LibMP</button>
             </div>
           </div>
+
+          <div id="audit-card" class="panel audit-card hidden"></div>
 
           <div class="split-layout">
             <div class="panel list-pane">
@@ -397,6 +403,54 @@
         <div class="modal-actions">
           <button class="btn btn-secondary" type="button" data-close="modal-place">Cancel</button>
           <button class="btn btn-primary" type="submit">Save Place</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create Budget Preset -->
+  <div id="modal-preset" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-preset-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 id="modal-preset-title" class="section-title">New Budget Preset</h2>
+        <button class="icon-btn" type="button" data-close="modal-preset" aria-label="Close">×</button>
+      </div>
+      <form id="form-preset" class="modal-form">
+        <label class="field">
+          <span class="label">Preset Name</span>
+          <input id="preset-name" class="input" type="text" placeholder="e.g. Budget Android Arena" required />
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span class="label">Min Avg FPS</span>
+            <input id="preset-fps-avg" class="input mono" type="number" min="1" max="240" value="30" required />
+          </label>
+          <label class="field">
+            <span class="label">Min 1% Low</span>
+            <input id="preset-fps-low" class="input mono" type="number" min="1" max="240" value="20" required />
+          </label>
+          <label class="field">
+            <span class="label">Max GPU ms</span>
+            <input id="preset-gpu-ms" class="input mono" type="number" step="0.5" min="1" max="200" value="22" required />
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span class="label">Max Hitch ms</span>
+            <input id="preset-hitch-ms" class="input mono" type="number" min="10" max="500" value="60" required />
+          </label>
+          <label class="field">
+            <span class="label">Max / min</span>
+            <input id="preset-hitch-rate" class="input mono" type="number" min="0" max="60" value="4" required />
+          </label>
+          <label class="field">
+            <span class="label">Max Temp °C</span>
+            <input id="preset-temp" class="input mono" type="number" min="25" max="60" value="40" required />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" data-close="modal-preset">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Preset</button>
         </div>
       </form>
     </div>

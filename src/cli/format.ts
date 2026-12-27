@@ -1,5 +1,6 @@
 import type {
   AnalysisReport,
+  AuditReport,
   BenchReport,
   CaptureResult,
   CheckStatus,
@@ -162,4 +163,27 @@ export function formatBenchReport(report: BenchReport): string {
     "",
     ...report.reasons.map((r) => `  • ${r}`),
   ].join("\n");
+}
+
+export function formatAuditReport(report: AuditReport): string {
+  const tag = (s: string) => s.toUpperCase().padEnd(4);
+  const lines = [
+    `Audit: ${report.sessionId}  [preset: ${report.preset.name}]`,
+    `Verdict: ${report.verdict}  ·  Bottleneck: ${report.bottleneck}`,
+    `  ${report.bottleneckReason}`,
+    "",
+    ...report.checks.map((c) => {
+      const actual = c.actual !== null ? String(c.actual) : "n/a";
+      return `  [${tag(c.status)}] ${c.label.padEnd(28)} actual=${actual}  (target ${c.target})`;
+    }),
+  ];
+  if (report.topScopes.length > 0) {
+    lines.push("", "  Top Scopes (with Roblox Docs category):");
+    for (const s of report.topScopes.slice(0, 6)) {
+      lines.push(
+        `    - ${s.name} [${s.knowledge.category}] avg ${s.avgInclusiveMs} ms · ${s.knowledge.summary}`,
+      );
+    }
+  }
+  return lines.join("\n");
 }

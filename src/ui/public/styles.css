@@ -982,6 +982,101 @@ a:focus-visible {
   text-align: center;
 }
 
+/* Audit Card & Scope Knowledge Popover */
+.audit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.audit-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.audit-check {
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
+.audit-check.pass { border-color: var(--status-pass); }
+.audit-check.warn { border-color: var(--status-warn); }
+.audit-check.fail { border-color: var(--status-fail); }
+
+.audit-check-val {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.scope-name-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.scope-trigger {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 0;
+  text-align: left;
+  cursor: help;
+  border-bottom: 1px dotted var(--border-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-popover {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: 320px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 10px 12px;
+  z-index: 40;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.scope-name-wrap:hover .scope-popover,
+.scope-name-wrap:focus-within .scope-popover {
+  display: block;
+}
+
+.scope-popover a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+  display: inline-block;
+  margin-top: 6px;
+}
+
+.scope-popover a:hover {
+  text-decoration: underline;
+}
+
 .hidden { display: none !important; }
 
 @media (max-width: 1040px) {

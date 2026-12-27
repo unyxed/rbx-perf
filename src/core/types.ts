@@ -446,3 +446,67 @@ export interface BridgeStatus {
   toggles: Record<string, boolean | string | number>;
   stats: BridgeClientStats | null;
 }
+
+export interface BudgetPreset {
+  slug: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  minFpsAvg: number;
+  minFpsLow1Pct: number;
+  maxGpuMs: number;
+  maxHitchMs: number;
+  maxHitchesPerMin: number;
+  maxTempC: number;
+  scopeBudgets: Record<string, number>;
+}
+
+export interface ScopeKnowledge {
+  matched: boolean;
+  name: string;
+  category: string;
+  summary: string;
+  checkFirst: string;
+  docsUrl: string;
+}
+
+export type BottleneckKind =
+  | "thermal-throttled"
+  | "gpu-bound"
+  | "hitch-bound"
+  | "cpu-bound"
+  | "healthy"
+  | "insufficient-data";
+
+export interface AuditCheck {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail" | "skip";
+  actual: number | string | null;
+  target: string;
+  detail?: string;
+}
+
+export interface AuditReport {
+  schemaVersion: string;
+  sessionId: string;
+  preset: BudgetPreset;
+  verdict: "PASS" | "WARN" | "FAIL";
+  exitCode: 0 | 1 | 2;
+  bottleneck: BottleneckKind;
+  bottleneckReason: string;
+  checks: AuditCheck[];
+  summary: {
+    pass: number;
+    warn: number;
+    fail: number;
+    skip: number;
+  };
+  topScopes: Array<{
+    name: string;
+    avgInclusiveMs: number;
+    maxInclusiveMs: number;
+    occurrences: number;
+    knowledge: ScopeKnowledge;
+  }>;
+}

@@ -6,9 +6,11 @@ import type { DeviceAdapter } from "../adapters/device-adapter.js";
 import { IosAdapter } from "../adapters/ios/adapter.js";
 import { LocalPcAdapter } from "../adapters/local-pc/adapter.js";
 import { analyzeSession } from "../core/analyze-service.js";
+import { auditSession } from "../core/audit-service.js";
 import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { PresetStore } from "../core/presets.js";
 import { NodeCommandRunner } from "../core/process.js";
 import { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION } from "../core/types.js";
@@ -21,6 +23,7 @@ import { RbxMicroProfilerParser } from "../parsers/rbx-microprofiler-parser.js";
 import { createUiServer } from "../ui/server.js";
 import {
   formatAnalysisReport,
+  formatAuditReport,
   formatBenchReport,
   formatCaptureResult,
   formatDiffReport,
@@ -63,7 +66,8 @@ function createRuntime(sessionsDir: string, adapterKind = "android-usb", host = 
     adapter = new AndroidUsbAdapter({ runner, parserRegistry });
   }
   const store = new SessionStore(resolve(sessionsDir));
-  return { adapter, store, parserRegistry };
+  const presetStore = new PresetStore(resolve(sessionsDir));
+  return { adapter, store, parserRegistry, presetStore };
 }
 
 const program = new Command();
@@ -270,6 +274,23 @@ program
       }
     },
   );
+
+program
+  .command("audit <session-id>")
+  .description("Audit a session against a budget preset (PASS / WARN / FAIL + bottleneck diagnosis)")
+  .option("--preset <slug>", "Budget preset slug (default: low-end-mobile)", "low-end-mobile")
+  .action(async (sessionId: string, cmdOpts: { preset: string }) => {
+    const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+    const { store, presetStore } = createRuntime(globalOpts.sessionsDir);
+    const preset = await presetStore.getPreset(cmdOpts.preset);
+    const report = await auditSession(store, sessionId, preset);
+    if (globalOpts.json) {
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatAuditReport(report) + "\n");
+    }
+    process.exitCode = report.exitCode;
+  });
 
 program
   .command("analyze <session-id>")

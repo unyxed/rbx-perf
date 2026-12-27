@@ -14,6 +14,9 @@
     view: "experiences",
     experiences: [],
     sessions: [],
+    presets: [],
+    activePreset: "low-end-mobile",
+    scopeKnowledge: {},
     filterExp: null,
     filterPlace: null,
     currentSessionData: null,
@@ -188,17 +191,83 @@
   }
 
   async function refreshAll() {
-    const [expRes, sessRes] = await Promise.all([fetch("/api/experiences"), fetch("/api/sessions")]);
+    const [expRes, sessRes, presetRes] = await Promise.all([
+      fetch("/api/experiences"),
+      fetch("/api/sessions"),
+      fetch("/api/presets"),
+    ]);
     const expData = await expRes.json();
     const sessData = await sessRes.json();
+    const presetData = await presetRes.json();
     state.experiences = expData.experiences || [];
     state.sessions = sessData.sessions || [];
+    state.presets = presetData.presets || [];
 
+    populatePresetSelector();
     renderSidebarTree();
     renderExperiencesView();
     populateConfigSelectors();
     populateSessionSelectors();
     updateBreadcrumb();
+  }
+
+  function populatePresetSelector() {
+    const sel = $("preset-select");
+    if (!sel) return;
+    sel.innerHTML = state.presets
+      .map(
+        (p) =>
+          `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}${p.builtin ? "" : " (custom)"}</option>`,
+      )
+      .join("");
+    if (state.presets.some((p) => p.slug === state.activePreset)) {
+      sel.value = state.activePreset;
+    } else if (state.presets[0]) {
+      state.activePreset = state.presets[0].slug;
+      sel.value = state.activePreset;
+    }
+  }
+
+  async function loadAudit(sessionId) {
+    const card = $("audit-card");
+    if (!sessionId || !card) return;
+    const res = await fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/audit?preset=${encodeURIComponent(state.activePreset)}`,
+    );
+    if (!res.ok) {
+      card.classList.add("hidden");
+      return;
+    }
+    const audit = await res.json();
+    state.scopeKnowledge = {};
+    for (const s of audit.topScopes || []) {
+      if (s.knowledge) state.scopeKnowledge[s.name] = s.knowledge;
+    }
+
+    const statusCls = audit.verdict === "PASS" ? "pass" : audit.verdict === "WARN" ? "warn" : "fail";
+    const checksHtml = (audit.checks || [])
+      .map(
+        (c) => `
+        <div class="audit-check ${c.status === "skip" ? "" : c.status}">
+          <div class="label">${escapeHtml(c.label)}</div>
+          <div class="audit-check-val">${c.actual !== null ? escapeHtml(c.actual) : "—"}</div>
+          <div class="muted small">Target ${escapeHtml(c.target)}</div>
+        </div>`,
+      )
+      .join("");
+
+    card.classList.remove("hidden");
+    card.innerHTML = `
+      <div class="audit-head">
+        <div class="toolbar-group">
+          <span class="pill ${statusCls}">AUDIT: ${escapeHtml(audit.verdict)}</span>
+          <span class="pill">${escapeHtml(audit.bottleneck.toUpperCase())}</span>
+          <span class="muted small">${escapeHtml(audit.bottleneckReason)}</span>
+        </div>
+        <span class="muted small mono">${audit.summary.pass} pass · ${audit.summary.warn} warn · ${audit.summary.fail} fail</span>
+      </div>
+      <div class="audit-checks">${checksHtml}</div>
+    `;
   }
 
   function renderSidebarTree() {
@@ -458,9 +527,12 @@
 
   async function loadSession(sessionId) {
     if (!sessionId) return;
-    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
-    if (!res.ok) return;
-    state.currentSessionData = await res.json();
+    const [sessRes] = await Promise.all([
+      fetch(`/api/sessions/${encodeURIComponent(sessionId)}`),
+      loadAudit(sessionId),
+    ]);
+    if (!sessRes.ok) return;
+    state.currentSessionData = await sessRes.json();
     renderHitchList();
   }
 
@@ -549,9 +621,21 @@
     const scopeBars = scopes
       .map((s) => {
         const pct = Math.max(3, Math.round((s.inclusiveMs / maxScopeMs) * 100));
+        const kb = state.scopeKnowledge[s.name];
+        const popover = kb
+          ? `<div class="scope-popover" role="tooltip">
+              <div class="pill" style="margin-bottom:5px;">${escapeHtml(kb.category)}</div>
+              <div>${escapeHtml(kb.summary)}</div>
+              <div class="muted small" style="margin-top:5px;"><strong>Check first:</strong> ${escapeHtml(kb.checkFirst)}</div>
+              <a href="${escapeHtml(kb.docsUrl)}" target="_blank" rel="noopener">Open Roblox Docs ↗</a>
+            </div>`
+          : "";
         return `
         <div class="scope-row">
-          <span class="mono" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+          <div class="scope-name-wrap">
+            <button class="scope-trigger" type="button">${escapeHtml(s.name)}</button>
+            ${popover}
+          </div>
           <div class="scope-track"><div class="scope-fill" style="width:${pct}%"></div></div>
           <span class="mono align-right">${s.inclusiveMs.toFixed(2)} ms</span>
         </div>`;
@@ -808,6 +892,37 @@
   $("session-select").addEventListener("change", (e) => {
     state.selectedKey = null;
     void loadSession(e.target.value);
+  });
+  $("preset-select").addEventListener("change", (e) => {
+    state.activePreset = e.target.value;
+    const sid = $("session-select").value;
+    if (sid) void loadSession(sid);
+  });
+  $("btn-new-preset").addEventListener("click", () => {
+    $("preset-name").value = "";
+    openModal("modal-preset");
+  });
+  $("form-preset").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await fetch("/api/presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: $("preset-name").value.trim(),
+        minFpsAvg: Number($("preset-fps-avg").value),
+        minFpsLow1Pct: Number($("preset-fps-low").value),
+        maxGpuMs: Number($("preset-gpu-ms").value),
+        maxHitchMs: Number($("preset-hitch-ms").value),
+        maxHitchesPerMin: Number($("preset-hitch-rate").value),
+        maxTempC: Number($("preset-temp").value),
+      }),
+    });
+    if (res.ok) {
+      const created = await res.json();
+      state.activePreset = created.slug;
+      closeModal("modal-preset");
+      await refreshAll();
+    }
   });
   $("btn-mode-clusters").addEventListener("click", () => { state.listMode = "clusters"; updateModeButtons(); renderHitchList(); });
   $("btn-mode-timeline").addEventListener("click", () => { state.listMode = "timeline"; updateModeButtons(); renderHitchList(); });

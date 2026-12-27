@@ -156,4 +156,53 @@ describe("UI server", () => {
     expect(delRes.status).toBe(200);
     expect(await store.listSessions()).toHaveLength(0);
   });
+
+  it("serves favicon.svg, budget preset CRUD, and audit endpoint", async () => {
+    const iconRes = await fetch(`${baseUrl}/favicon.svg`);
+    expect(iconRes.status).toBe(200);
+    expect(iconRes.headers.get("content-type")).toContain("image/svg+xml");
+
+    const createPreset = await fetch(`${baseUrl}/api/presets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Test Preset",
+        minFpsAvg: 45,
+        minFpsLow1Pct: 30,
+        maxGpuMs: 16,
+        maxHitchMs: 40,
+      }),
+    });
+    expect(createPreset.status).toBe(200);
+
+    const listPresets = await fetch(`${baseUrl}/api/presets`);
+    const presetJson = (await listPresets.json()) as { presets: Array<{ slug: string }> };
+    expect(presetJson.presets.some((p) => p.slug === "test-preset")).toBe(true);
+
+    await store.createSession({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId: "audit-s1",
+      startedAt: "2026-12-27T12:00:00.000Z",
+      endedAt: null,
+      adapter: "android-usb",
+      mode: "zero-code",
+      device: { id: "D1", manufacturer: "samsung", model: "SM-A336E", androidVersion: "16", ramMb: 7399, refreshRateHz: 90, soc: "s5e8825" },
+      frameSource: null,
+      videoEnabled: false,
+      estimatedVideoOffsetMs: null,
+      tags: [],
+      flags: {},
+      note: null,
+      config: { hitchMs: 45, relativeSpike: 2, cooldownMs: 4000, captureFrames: 60 },
+      parser: { name: "libmp", version: "1.1" },
+    });
+
+    const auditRes = await fetch(`${baseUrl}/api/sessions/audit-s1/audit?preset=test-preset`);
+    expect(auditRes.status).toBe(200);
+    const auditJson = (await auditRes.json()) as { preset: { slug: string } };
+    expect(auditJson.preset.slug).toBe("test-preset");
+
+    const delPreset = await fetch(`${baseUrl}/api/presets/test-preset`, { method: "DELETE" });
+    expect(delPreset.status).toBe(200);
+  });
 });

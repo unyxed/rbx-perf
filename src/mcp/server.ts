@@ -4,8 +4,10 @@ import { z } from "zod";
 import type { DeviceAdapter } from "../adapters/device-adapter.js";
 import { BridgeState } from "../bridge/bridge-server.js";
 import { analyzeSession } from "../core/analyze-service.js";
+import { auditSession } from "../core/audit-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { PresetStore } from "../core/presets.js";
 import type { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION, type SessionSummary } from "../core/types.js";
 import { startWatchSession, type WatchController } from "../core/watch-service.js";
@@ -15,6 +17,7 @@ export interface McpDeps {
   adapter: DeviceAdapter;
   store: SessionStore;
   parserRegistry: ParserRegistry;
+  presetStore?: PresetStore;
   bridge?: BridgeState;
 }
 
@@ -44,6 +47,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
 
   const activeWatches = new Map<string, ActiveWatch>();
   const bridge = deps.bridge ?? new BridgeState();
+  const presetStore = deps.presetStore ?? new PresetStore(deps.store.rootDir);
 
   server.registerTool(
     "perf_doctor",
@@ -293,6 +297,27 @@ export function createMcpServer(deps: McpDeps): McpServer {
           minPctDelta,
           maxTempDelta,
         });
+        return asTextResult(report);
+      } catch (err) {
+        return asTextResult({ ok: false, error: (err as Error).message }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "perf_audit",
+    {
+      description:
+        "Audit a session against a budget preset (default low-end-mobile) and diagnose GPU/CPU/hitch/thermal bottlenecks with Roblox Docs scope metadata.",
+      inputSchema: {
+        sessionId: z.string(),
+        preset: z.string().optional(),
+      },
+    },
+    async ({ sessionId, preset }) => {
+      try {
+        const chosen = await presetStore.getPreset(preset);
+        const report = await auditSession(deps.store, sessionId, chosen);
         return asTextResult(report);
       } catch (err) {
         return asTextResult({ ok: false, error: (err as Error).message }, true);
