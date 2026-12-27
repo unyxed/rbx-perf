@@ -4,16 +4,16 @@ No application code is written until Phase 0 review is approved.
 
 ---
 
-## Phase 0 — Architecture & Spec Review *(Current)*
+## Phase 0 — Architecture & Spec Review *(Approved — Ready for Phase 1)*
 - [x] Standalone repo initialized on branch `main` at `/home/unyxed/Work/rbx-perf`.
 - [x] Core specs documented (`README.md`, `AGENTS.md`, `docs/*`).
-- [ ] User reviews architecture, stack choice, and open decisions below.
+- [x] Tech stack approved: **TypeScript + Node.js (20+ LTS)**.
+- [x] UI direction approved: Light/Dark theme toggle, design-system first (`DESIGN.md`), no default Tailwind gradients or neon glows.
 
-### Open Decisions for Sign-Off Before Phase 1
-1. **Tech stack:** Approve **TypeScript + Node.js (20+ LTS)** (or prefer Go / Rust / Python)?
-2. **Primary DumpParser:** Test Roblox **`LibMP`** (via Lute) vs **`rbx-microprofiler`** first, keeping headless Chromium `CalculateTimers` as fallback?
-3. **Android tools on workstation:** Install `adb` (`android-tools`) and `scrcpy` on this machine before running Phase 1 hardware checks (`ffmpeg` is already installed).
-4. **Target baseline device:** Confirm the primary low-end Android test phone (model, RAM, Android version) for Phase 1 validation measurements.
+### Remaining Hardware & Validation Items (Phase 1)
+1. **Primary DumpParser:** Test Roblox **`LibMP`** (via Lute) vs **`rbx-microprofiler`** first, keeping headless Chromium `CalculateTimers` as fallback.
+2. **Android tools on workstation:** Install `adb` (`android-tools`) and `scrcpy` on this machine before running Phase 1 hardware checks (`ffmpeg` is already installed).
+3. **Target baseline device:** Confirm the primary low-end Android test phone (model, RAM, Android version) for Phase 1 validation measurements.
 
 ---
 

@@ -39,7 +39,13 @@ Compare any two sessions visually:
 
 ---
 
-## 2. Design Constraints
+## 2. Visual Direction & Theme
+
+- **Design-system first:** Before building UI code, define `DESIGN.md` in the repo root (typography, semantic color tokens, spacing/radius rules, component states) and visually inspect/review the rendered UI in a browser before shipping.
+- **Light & Dark theme toggle:** First-class light and dark modes with a persistent toggle in the top bar (respecting `prefers-color-scheme` by default). Both modes are tuned for long profiling sessions and high data legibility.
+- **Banned anti-patterns:** Strictly **no** default Tailwind gradients, **no** neon/cyberpunk glows, and **no** generic SaaS template clutter. Aim for a clean, restrained, high-contrast engineering instrumentation aesthetic.
+
+## 3. Design Constraints
 
 - **Fast & minimal dependencies:** Vanilla static frontend or lightweight bundle served directly by `rbxperf ui` — no heavyweight frontend build complexity.
 - **Read-only on past sessions:** Viewing sessions never mutates `meta.json`, `captures/`, or `clips/`.

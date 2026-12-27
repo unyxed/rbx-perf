@@ -25,9 +25,9 @@
 
 ---
 
-## 1. Proposed Tech Stack (For Review)
+## 1. Tech Stack (Approved)
 
-**Recommended: TypeScript on Node.js (20+ LTS)**
+**TypeScript on Node.js (20+ LTS)**
 
 | Criterion | Why TypeScript / Node.js fits well |
 |---|---|
@@ -43,7 +43,7 @@
 - **Python:** Great for quick scripts and data analysis, weaker for bundling a typed local Web UI + MCP + cross-platform process packaging.
 - **Rust / Go:** Produces a single native binary and lower host RAM, but slows down iteration on UI + dump-parser glue + MCP SDK updates. Could still be used later for a hot subprocess if parsing ever became slow.
 
-> **Decision checkpoint:** Confirm TypeScript + Node.js before Phase 1 coding begins.
+> **Status:** Approved for Phase 1.
 
 ---
 
