@@ -1,0 +1,67 @@
+import type { CaptureResult, CheckStatus, DoctorReport, SessionListEntry } from "../core/types.js";
+
+const STATUS_LABEL: Record<CheckStatus, string> = {
+  pass: "PASS",
+  warn: "WARN",
+  fail: "FAIL",
+  info: "INFO",
+};
+
+export function formatDoctorReport(report: DoctorReport): string {
+  const lines: string[] = [
+    `rbx-perf doctor (${report.adapter})`,
+    "",
+  ];
+
+  for (const check of report.checks) {
+    lines.push(`  [${STATUS_LABEL[check.status]}] ${check.id}: ${check.summary}`);
+    if (check.detail) {
+      lines.push(`         ${check.detail}`);
+    }
+    if (check.hint) {
+      lines.push(`         hint: ${check.hint}`);
+    }
+  }
+
+  lines.push("");
+  const { pass, warn, fail } = report.summary;
+  const verdict = report.ready
+    ? warn > 0
+      ? "READY WITH WARNINGS"
+      : "READY"
+    : "NOT READY";
+  lines.push(`Status: ${verdict} (${pass} pass, ${warn} warn, ${fail} fail)`);
+  return lines.join("\n");
+}
+
+export function formatCaptureResult(result: CaptureResult): string {
+  const lines = [
+    `Captured ${result.hitchId} -> ${result.sessionId}/${result.dumpPath}`,
+    `  Size: ${(result.byteLength / 1024).toFixed(1)} KB (${result.framesRequested} frames requested, ${result.fetchDurationMs} ms)`,
+    `  Parser: ${result.parser.name}${result.parser.version ? ` v${result.parser.version}` : ""}`,
+  ];
+  if (result.peakFrame) {
+    const gpu = result.peakFrame.gpuMs !== null ? `, GPU ${result.peakFrame.gpuMs} ms` : "";
+    lines.push(`  Peak frame: ${result.peakFrame.totalMs} ms${gpu}`);
+  }
+  if (result.thermal?.batteryTempC !== null && result.thermal?.batteryTempC !== undefined) {
+    lines.push(`  Battery temp: ${result.thermal.batteryTempC}°C`);
+  }
+  if (result.parser.note) {
+    lines.push(`  Note: ${result.parser.note}`);
+  }
+  return lines.join("\n");
+}
+
+export function formatSessionList(sessions: SessionListEntry[]): string {
+  if (sessions.length === 0) {
+    return "No sessions found.";
+  }
+  const lines = sessions.map((s) => {
+    const tags = s.tags.length > 0 ? ` [${s.tags.join(", ")}]` : "";
+    const device = s.deviceModel ?? "unknown device";
+    const hitches = s.hitchesCaptured ?? 0;
+    return `${s.sessionId}  ${device}  hitches=${hitches}${tags}`;
+  });
+  return lines.join("\n");
+}

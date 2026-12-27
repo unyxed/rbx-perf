@@ -1,0 +1,284 @@
+export const SCHEMA_VERSION = "1.0.0";
+
+export type AdapterKind = "android-usb" | "ios" | "local-pc";
+
+export type CheckStatus = "pass" | "warn" | "fail" | "info";
+
+export interface CommandOptions {
+  timeoutMs?: number;
+  cwd?: string;
+}
+
+export interface CommandResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  notFound?: boolean;
+  timedOut?: boolean;
+}
+
+export interface CommandRunner {
+  run(command: string, args: string[], options?: CommandOptions): Promise<CommandResult>;
+}
+
+export interface CheckResult {
+  id: string;
+  status: CheckStatus;
+  summary: string;
+  detail?: string;
+  hint?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface DoctorSummary {
+  pass: number;
+  warn: number;
+  fail: number;
+  info: number;
+}
+
+export interface DoctorReport {
+  schemaVersion: string;
+  adapter: AdapterKind;
+  deviceId: string | null;
+  ready: boolean;
+  exitCode: 0 | 1 | 2;
+  checkedAt: string;
+  checks: CheckResult[];
+  summary: DoctorSummary;
+}
+
+export interface DeviceInfo {
+  id: string;
+  state: "device" | "unauthorized" | "offline" | "no-permissions" | "unknown";
+  manufacturer: string | null;
+  model: string | null;
+  androidVersion: string | null;
+  ramMb: number | null;
+  refreshRateHz: number | null;
+  soc: string | null;
+}
+
+export interface FrameSample {
+  tMs: number;
+  fps: number | null;
+  frameMsAvg: number | null;
+  frameMsMax: number | null;
+  jank: number;
+  bigJank: number;
+  source: string;
+}
+
+export interface ThermalSample {
+  tMs: number;
+  batteryTempC: number | null;
+  batteryPct: number | null;
+  charging: boolean | null;
+  cpuFreqMhz: Array<number | null>;
+}
+
+export interface DumpPayload {
+  html: string;
+  byteLength: number;
+  fetchDurationMs: number;
+  framesRequested: number;
+  fetchedAt: string;
+}
+
+export interface ScopeMetric {
+  name: string;
+  inclusiveMs: number;
+  selfMs: number | null;
+}
+
+export interface ParsedFrame {
+  frameIndex: number;
+  totalMs: number;
+  gpuMs: number | null;
+  cpuWaitsForGpuMs: number | null;
+  topScopes: ScopeMetric[];
+  labels: string[];
+}
+
+export interface ParsedDump {
+  parserName: string;
+  parserVersion: string | null;
+  wasmCompressed: boolean;
+  frameCount: number | null;
+  frames: ParsedFrame[];
+  peakFrame: ParsedFrame | null;
+  avgGpuMs: number | null;
+  avgCpuWaitsForGpuMs: number | null;
+  note: string | null;
+}
+
+export interface HitchEvent {
+  hitchId: string;
+  tMs: number;
+  capturedAt: string;
+  trigger: "auto" | "manual";
+  triggerFrameMs: number | null;
+  dumpPath: string;
+  clipPath: string | null;
+  fetchDurationMs: number;
+  framesRequested: number;
+  parserUsed: string;
+  peakFrame: ParsedFrame | null;
+  signature: string | null;
+}
+
+export interface HitchCluster {
+  signature: string;
+  count: number;
+  avgMs: number;
+  p90Ms: number;
+  maxMs: number;
+  severityScore: number;
+  firstSeenMs: number;
+  lastSeenMs: number;
+  sampleHitchIds: string[];
+}
+
+export interface HitchesDocument {
+  schemaVersion: string;
+  sessionId: string;
+  hitches: HitchEvent[];
+  clusters: HitchCluster[];
+}
+
+export interface SessionConfig {
+  hitchMs: number;
+  relativeSpike: number;
+  cooldownMs: number;
+  captureFrames: number;
+}
+
+export interface SessionMeta {
+  schemaVersion: string;
+  sessionId: string;
+  startedAt: string;
+  endedAt: string | null;
+  adapter: AdapterKind;
+  mode: "zero-code" | "bridge";
+  device: {
+    id: string;
+    manufacturer: string | null;
+    model: string | null;
+    androidVersion: string | null;
+    ramMb: number | null;
+    refreshRateHz: number | null;
+    soc: string | null;
+  };
+  frameSource: string | null;
+  videoEnabled: boolean;
+  estimatedVideoOffsetMs: number | null;
+  tags: string[];
+  flags: Record<string, string>;
+  note: string | null;
+  config: SessionConfig;
+  parser: {
+    name: string;
+    version: string | null;
+  };
+}
+
+export interface SessionSummary {
+  schemaVersion: string;
+  sessionId: string;
+  durationSec: number;
+  fps: {
+    avg: number | null;
+    p50: number | null;
+    p10: number | null;
+    low1Pct: number | null;
+  };
+  frameMs: {
+    avg: number | null;
+    p90: number | null;
+    max: number | null;
+  };
+  jank: {
+    jankCount: number;
+    bigJankCount: number;
+    hitchesCaptured: number;
+    hitchesSuppressedCooldown: number;
+  };
+  profilerTotals: {
+    avgGpuMs: number | null;
+    avgCpuWaitsForGpuMs: number | null;
+    likelyBound: "gpu" | "cpu" | "balanced" | "unknown";
+  };
+  thermal: {
+    startTempC: number | null;
+    endTempC: number | null;
+    deltaTempC: number | null;
+    throttlingSuspected: boolean;
+  };
+  warnings: string[];
+  topClusters: Array<{
+    signature: string;
+    count: number;
+    avgMs: number;
+    maxMs: number;
+  }>;
+}
+
+export type TimelineEntry =
+  | ({ type: "frame" } & FrameSample)
+  | ({ type: "thermal" } & ThermalSample)
+  | {
+      type: "capture";
+      tMs: number;
+      hitchId: string;
+      trigger: "auto" | "manual";
+      fetchDurationMs: number;
+      framesRequested: number;
+      byteLength: number;
+    }
+  | {
+      type: "toggle";
+      tMs: number;
+      name: string;
+      value: unknown;
+    }
+  | {
+      type: "warning";
+      tMs: number;
+      code: string;
+      count?: number;
+      message?: string;
+    };
+
+export interface SessionListEntry {
+  sessionId: string;
+  startedAt: string;
+  endedAt: string | null;
+  adapter: AdapterKind;
+  deviceModel: string | null;
+  tags: string[];
+  flags: Record<string, string>;
+  hitchesCaptured: number | null;
+  avgGpuMs: number | null;
+}
+
+export interface CaptureResult {
+  schemaVersion: string;
+  sessionId: string;
+  sessionCreated: boolean;
+  hitchId: string;
+  dumpPath: string;
+  clipPath: string | null;
+  byteLength: number;
+  fetchDurationMs: number;
+  framesRequested: number;
+  parser: {
+    name: string;
+    version: string | null;
+    wasmCompressed: boolean;
+    note: string | null;
+  };
+  peakFrame: ParsedFrame | null;
+  thermal: ThermalSample | null;
+  tags: string[];
+  flags: Record<string, string>;
+}

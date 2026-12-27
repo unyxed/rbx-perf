@@ -1,0 +1,26 @@
+{
+  "name": "rbx-perf",
+  "version": "0.1.0",
+  "description": "Mobile-first Roblox performance profiling, hitch detection, and benchmarking workbench.",
+  "type": "module",
+  "bin": {
+    "rbxperf": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev": "tsx src/cli/index.ts",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "commander": "^13.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

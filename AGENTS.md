@@ -50,6 +50,7 @@ Never violate these without an explicit design update approved by the user:
 ## 4. Development & Docs Workflow
 
 - **Branching:** Default branch is `main`. Keep changes focused and logically scoped.
+- **Testing & regression discipline:** Every core module, parser, adapter, and CLI contract has automated tests. Run `npm run check` (`typecheck && test && build`) before committing. Whenever a bug or repetitive failure is encountered, add a regression test reproducing it before or alongside the fix so the suite catches it permanently.
 - **Docs travel with code:** Any change to a CLI flag, MCP tool, JSON schema, adapter interface, or invariant updates the corresponding doc in `docs/` in the same commit.
 - **No speculative scaffolding:** Do not add unused abstractions, dead flags, or placeholder backends that are not part of the active milestone in [docs/ROADMAP.md](docs/ROADMAP.md).
 - **Security & privacy:** Never commit captured session artifacts, device serials, API keys, or tunnel URLs.
