@@ -2,22 +2,97 @@
 
 **Mobile-first Roblox performance profiling, hitch detection, and benchmarking workbench.**
 
-`rbx-perf` (CLI binary: `rbxperf`) replaces manual browser refreshes on Roblox's mobile MicroProfiler (`:1338`) with an automated, repeatable, AAA-style mobile profiling workflow. It works across any Roblox project without requiring edits to your game code.
-
-> **Status:** Phase 0 — Architecture & specification only. No application code has been written yet. Review the docs below before implementation starts.
+`rbx-perf` (CLI binary: `rbxperf`) automates mobile profiling on real hardware—starting with **Android over USB**—with **zero code required inside your Roblox game**.
 
 ---
 
-## Core Principles
+## Why rbx-perf?
 
-1. **100% zero-code-in-game by default.**
-   v1 profiles any retail Roblox experience on a real mobile device with zero Luau scripts, zero remotes, and zero network observer effect. An optional, strictly LAB/dev-only in-game bridge (`PerfAgent`) is designed for later phases when you want remote PC→mobile A/B toggles and deterministic automated benchmarks.
-2. **Agent-first & human-friendly.**
-   Every core capability is exposed through a JSON-first CLI (`rbxperf ... --json`) and a thin MCP server (`rbxperf mcp`). AI agents on your system can run pre-flight checks, trigger or watch captures, cluster recurring hitches, diagnose root causes, and diff fixes—so you do not have to read raw flame graphs yourself. When you *do* want visuals, `rbxperf ui` serves a thin local Web UI with live graphs, synced gameplay video clips, and interactive flame graphs.
-3. **Mobile-first, cross-platform host.**
-   v1 targets **Android over USB** (phones and tablets). All device-specific logic sits behind a pluggable `DeviceAdapter` so **iOS** (iPhone/iPad) and optionally **PC** can be added later without redesigning the core. The host tool itself is built to run cleanly on **Linux, macOS, and Windows**.
-4. **AAA measurement discipline.**
-   No guesswork or unverified claims: mandatory `doctor` pre-flight checks, continuous battery/thermal monitoring, immutable self-contained session bundles, and objective before/after `diff` verdicts with noise-floor and thermal-drift guards.
+- **Roblox Studio device emulation runs on your PC CPU/GPU** and hides real mobile frame drops and thermal throttling.
+- **Manual mobile MicroProfiler (`:1338`) browser refreshes** are slow, desynced from gameplay, and make it hard to tell recurring hitches apart from one-off noise.
+- **`rbx-perf` automates the entire loop:** pre-flight USB checks, external OS-level live FPS & thermal monitoring, hitch-triggered `:1338` auto-captures, official **LibMP 1.1** decoding in Node.js (no browser needed), synced `scrcpy` gameplay clips, recurring-hitch clustering, and objective before/after `diff` verdicts.
+
+---
+
+## Key Features
+
+- **100% zero-code-in-game by default** — Works on any retail Roblox experience via `adb forward` + Android `SurfaceFlinger --latency` (0 ms Luau, 0 network observer effect).
+- **Official LibMP 1.1 decoder (vendored)** — Decodes modern Roblox MicroProfiler captures directly in Node.js in ~170 ms per 60-frame capture, extracting frame time, GPU time, `waitOnGpu`, and top CPU scopes.
+- **Hitch detection & clustering** — Triggers automatically on absolute or rolling-median spikes with cooldown guards, then groups hitches by culprit signature and severity.
+- **Synced gameplay video clips** — Optional `scrcpy` + `ffmpeg` 30s rolling ring buffer slices a 6-second MP4 clip (4s pre + 2s post) around each captured hitch.
+- **Objective before/after `diff`** — Emits `IMPROVED`, `REGRESSED`, `NO_CHANGE`, `INCONCLUSIVE_THERMAL`, or `INCONCLUSIVE_MISMATCH` using noise-floor, graphics-flag, and battery-temperature guards.
+- **Agent-first CLI & MCP server** — Every command supports `--json`, and `rbxperf mcp` exposes 9 stdio tools so AI coding agents can run diagnostics and reason about peaks directly.
+- **Thin local Light/Dark Web UI (`rbxperf ui`)** — Live Monitor, Hitch Inbox (synced `<video>` clip + **embedded offline LibMP 1.1 interactive flame-graph viewer**), and Session Diff. Cross-platform host (Linux, macOS, Windows).
+
+---
+
+## Prerequisites
+
+### On your PC
+- **Node.js 20+ LTS**
+- **`adb`** (`android-tools` / Android Platform Tools)
+- **`scrcpy` & `ffmpeg`** *(optional, for synced gameplay video clips)*
+
+### On your Android device (nothing to install)
+1. Enable **Settings → Developer Options → USB Debugging** and trust your PC.
+2. Open Roblox → **Settings → MicroProfiler → On**.
+
+---
+
+## Quick Start
+
+```bash
+git clone https://github.com/unyxed/rbx-perf.git
+cd rbx-perf
+npm install
+npm run build
+
+# 1. Verify USB, device thermals, adb forward, and :1338 reachability
+node dist/cli/index.js doctor --fix
+
+# 2. Live zero-code watch (30s) — streams FPS/thermals and auto-captures hitches
+node dist/cli/index.js watch --duration 30 --tag lobby --flag graphics=5 --flag graphicsMode=manual
+
+# 3. Single immediate capture (default: 60 frames)
+node dist/cli/index.js capture --tag lobby --flag graphics=5
+
+# 4. Analyze a session (add --reparse to upgrade older captures with LibMP 1.1)
+node dist/cli/index.js analyze <session-id>
+
+# 5. Compare baseline vs candidate with thermal & noise-floor checks
+node dist/cli/index.js diff <baseline-id> <candidate-id>
+
+# 6. Open the local Light/Dark Web UI (http://127.0.0.1:4321)
+node dist/cli/index.js ui
+```
+
+Run `npm run check` to execute strict TypeScript typechecking, the automated Vitest suite, and the production build.
+
+---
+
+## AI Agent Integration (MCP)
+
+Add `rbx-perf` as an MCP stdio server so agents can call `perf_doctor`, `perf_watch_start`, `perf_watch_status`, `perf_watch_stop`, `perf_capture`, `perf_list_sessions`, `perf_analyze`, `perf_get_hitch`, and `perf_diff`:
+
+```json
+{
+  "mcpServers": {
+    "rbx-perf": {
+      "command": "node",
+      "args": ["/path/to/rbx-perf/dist/cli/index.js", "mcp"]
+    }
+  }
+}
+```
+
+---
+
+## Status & Roadmap
+
+- **Phases 0–3 (Complete):** Architecture, Android USB `doctor`/`capture`/`watch`, vendored LibMP 1.1 decoder, Android 16 `SurfaceFlinger --latency` poller, hitch engine, `scrcpy` rolling video buffer, `analyze`/`diff`, MCP server, and Light/Dark Web UI with embedded LibMP viewer.
+- **Next:** UI/UX polish, `rbxperf bench` guided runner, **Phase 4** optional LAB-only `PerfAgent` bridge (PC→mobile remote A/B toggles & automated benchmarks), and **Phase 5** iOS / optional PC adapters.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for details.
 
 ---
 
@@ -25,11 +100,16 @@
 
 | Document | Purpose |
 |---|---|
-| [AGENTS.md](AGENTS.md) | Rules, invariants, and workflow for AI agents maintaining this repo |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System layers, proposed tech stack, pluggable adapters, and planned repo layout |
-| [docs/ANDROID_PIPELINE.md](docs/ANDROID_PIPELINE.md) | v1 zero-code Android-over-USB pipeline (`adb`, `SurfaceFlinger`, `:1338`, `scrcpy`, thermal, parsing, honest platform limits) |
-| [docs/CLI_AND_MCP.md](docs/CLI_AND_MCP.md) | CLI command reference, flags, MCP tool catalog, and example agent workflows |
-| [docs/DATA_FORMATS.md](docs/DATA_FORMATS.md) | Immutable session layout and JSON schemas (`meta.json`, `summary.json`, `hitches.json`, `diff` verdicts) |
-| [docs/IN_GAME_BRIDGE.md](docs/IN_GAME_BRIDGE.md) | Optional v2 LAB-only `PerfAgent` Luau bridge for PC→mobile A/B toggles, phase labels, and automated benchmarks |
-| [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | Thin local Web UI (`rbxperf ui`): Live Monitor, Hitch Inbox, Session Diff, Remote A/B Workbench |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phased delivery milestones, exit criteria, and open review decisions |
+| [AGENTS.md](AGENTS.md) | Architectural invariants and rules for AI agents maintaining this repo |
+| [DESIGN.md](DESIGN.md) | Light/Dark UI design tokens and visual rules |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Three-layer architecture, pluggable adapters, and layout |
+| [docs/ANDROID_PIPELINE.md](docs/ANDROID_PIPELINE.md) | Zero-code Android USB pipeline, Android 16 BLAST notes, and measured benchmarks |
+| [docs/CLI_AND_MCP.md](docs/CLI_AND_MCP.md) | CLI command reference and MCP tool catalog |
+| [docs/DATA_FORMATS.md](docs/DATA_FORMATS.md) | Immutable session layout and JSON schemas |
+| [docs/IN_GAME_BRIDGE.md](docs/IN_GAME_BRIDGE.md) | Optional v2 LAB-only `PerfAgent` bridge design |
+| [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | Local Web UI layout and interaction spec |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Phased delivery roadmap |
+
+## License
+
+MIT — see [LICENSE](LICENSE). Vendored Roblox LibMP 1.1 assets under `vendor/libmp/1.1/` are distributed under their own MIT license (see [vendor/libmp/1.1/README.md](vendor/libmp/1.1/README.md)).
