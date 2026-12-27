@@ -15,6 +15,8 @@ import type {
 import { SCHEMA_VERSION } from "./types.js";
 
 export interface WatchOptions {
+  experience?: string;
+  place?: string;
   deviceId?: string;
   durationSec?: number;
   hitchMs?: number;
@@ -122,6 +124,8 @@ export function startWatchSession(
     const meta: SessionMeta = {
       schemaVersion: SCHEMA_VERSION,
       sessionId,
+      experience: options.experience,
+      place: options.place,
       startedAt: startTime.toISOString(),
       endedAt: null,
       adapter: adapter.kind,

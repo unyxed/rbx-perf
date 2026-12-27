@@ -37,6 +37,8 @@ export function buildDoctorReport(
 
 export interface CaptureOnceOptions {
   sessionId?: string;
+  experience?: string;
+  place?: string;
   deviceId?: string;
   frames?: number;
   tags?: string[];
@@ -72,6 +74,8 @@ export async function captureOnce(
     meta = {
       schemaVersion: SCHEMA_VERSION,
       sessionId,
+      experience: options.experience,
+      place: options.place,
       startedAt: now.toISOString(),
       endedAt: null,
       adapter: adapter.kind,

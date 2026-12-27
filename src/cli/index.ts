@@ -101,6 +101,8 @@ program
   .command("capture")
   .description("Take an immediate MicroProfiler snapshot and save it to a session")
   .option("--session <id>", "Append capture to an existing session")
+  .option("--experience <slug>", "Experience folder name for organizing captures")
+  .option("--place <slug>", "Place folder name under the experience")
   .option("--frames <n>", "Number of frames to request from :1338", "60")
   .option("--tag <label>", "Tag for the session (repeatable or comma-separated)", collectList, [])
   .option("--flag <key=val>", "Metadata flag (repeatable)", collectFlags, {})
@@ -109,6 +111,8 @@ program
   .action(
     async (cmdOpts: {
       session?: string;
+      experience?: string;
+      place?: string;
       frames: string;
       tag: string[];
       flag: Record<string, string>;
@@ -128,6 +132,8 @@ program
 
       const result = await captureOnce(adapter, store, parserRegistry, {
         sessionId: cmdOpts.session,
+        experience: cmdOpts.experience,
+        place: cmdOpts.place,
         deviceId: globalOpts.device,
         frames,
         tags: cmdOpts.tag,
@@ -147,6 +153,8 @@ program
   .command("watch")
   .description("Live zero-code watch mode: stream FPS/thermals, auto-capture hitches, slice clips")
   .option("--duration <seconds>", "Stop automatically after N seconds")
+  .option("--experience <slug>", "Experience folder name for organizing captures")
+  .option("--place <slug>", "Place folder name under the experience")
   .option("--hitch-ms <ms>", "Absolute hitch threshold in ms", "45")
   .option("--relative-spike <mult>", "Relative spike multiplier vs rolling median", "2.0")
   .option("--cooldown-ms <ms>", "Minimum cooldown between auto-captures", "4000")
@@ -159,6 +167,8 @@ program
   .action(
     async (cmdOpts: {
       duration?: string;
+      experience?: string;
+      place?: string;
       hitchMs: string;
       relativeSpike: string;
       cooldownMs: string;
@@ -179,6 +189,8 @@ program
 
       const durationSec = cmdOpts.duration ? Number.parseFloat(cmdOpts.duration) : undefined;
       const controller = startWatchSession(adapter, store, parserRegistry, {
+        experience: cmdOpts.experience,
+        place: cmdOpts.place,
         deviceId: globalOpts.device,
         durationSec,
         hitchMs: Number.parseFloat(cmdOpts.hitchMs),
@@ -317,16 +329,23 @@ program
 program
   .command("sessions")
   .description("List stored profiling sessions")
+  .option("--experience <slug>", "Filter sessions by experience")
+  .option("--place <slug>", "Filter sessions by place")
   .option("--tag <label>", "Filter sessions by tag")
   .option("--limit <n>", "Maximum sessions to return")
-  .action(async (cmdOpts: { tag?: string; limit?: string }) => {
+  .action(async (cmdOpts: { experience?: string; place?: string; tag?: string; limit?: string }) => {
     const globalOpts = program.opts<{
       json: boolean;
       sessionsDir: string;
     }>();
     const store = new SessionStore(resolve(globalOpts.sessionsDir));
     const limit = cmdOpts.limit ? Number.parseInt(cmdOpts.limit, 10) : undefined;
-    const sessions = await store.listSessions({ tag: cmdOpts.tag, limit });
+    const sessions = await store.listSessions({
+      experience: cmdOpts.experience,
+      place: cmdOpts.place,
+      tag: cmdOpts.tag,
+      limit,
+    });
 
     if (globalOpts.json) {
       process.stdout.write(

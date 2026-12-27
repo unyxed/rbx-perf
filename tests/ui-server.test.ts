@@ -106,4 +106,54 @@ describe("UI server", () => {
     expect(viewerHtml).toContain("/vendor/libmp/1.1/viewer.js");
     expect(viewerHtml).not.toContain("client-assets.roblox.com");
   });
+
+  it("supports experience/place CRUD and session deletion via HTTP API", async () => {
+    const expRes = await fetch(`${baseUrl}/api/experiences`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Sail Me!", universeId: "10335163811" }),
+    });
+    expect(expRes.status).toBe(200);
+
+    const placeRes = await fetch(`${baseUrl}/api/experiences/sail-me/places`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Lobby",
+        defaults: { graphics: "5", hitchMs: 45, frames: 60, video: true },
+      }),
+    });
+    expect(placeRes.status).toBe(200);
+
+    const treeRes = await fetch(`${baseUrl}/api/experiences`);
+    const treeJson = (await treeRes.json()) as {
+      experiences: Array<{ slug: string; places: Array<{ slug: string }> }>;
+    };
+    expect(treeJson.experiences[0]?.slug).toBe("sail-me");
+    expect(treeJson.experiences[0]?.places[0]?.slug).toBe("lobby");
+
+    await store.createSession({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId: "nested-1",
+      experience: "sail-me",
+      place: "lobby",
+      startedAt: "2026-12-27T12:00:00.000Z",
+      endedAt: null,
+      adapter: "android-usb",
+      mode: "zero-code",
+      device: { id: "D1", manufacturer: "samsung", model: "SM-A336E", androidVersion: "16", ramMb: 7399, refreshRateHz: 90, soc: "s5e8825" },
+      frameSource: null,
+      videoEnabled: false,
+      estimatedVideoOffsetMs: null,
+      tags: [],
+      flags: {},
+      note: null,
+      config: { hitchMs: 45, relativeSpike: 2, cooldownMs: 4000, captureFrames: 60 },
+      parser: { name: "libmp", version: "1.1" },
+    });
+
+    const delRes = await fetch(`${baseUrl}/api/sessions/nested-1`, { method: "DELETE" });
+    expect(delRes.status).toBe(200);
+    expect(await store.listSessions()).toHaveLength(0);
+  });
 });

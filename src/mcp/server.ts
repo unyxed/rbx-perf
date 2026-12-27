@@ -70,12 +70,14 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       description: "List stored profiling sessions and compact metadata.",
       inputSchema: {
+        experience: z.string().optional(),
+        place: z.string().optional(),
         tag: z.string().optional(),
         limit: z.number().int().positive().optional(),
       },
     },
-    async ({ tag, limit }) => {
-      const sessions = await deps.store.listSessions({ tag, limit });
+    async ({ experience, place, tag, limit }) => {
+      const sessions = await deps.store.listSessions({ experience, place, tag, limit });
       return asTextResult({ schemaVersion: SCHEMA_VERSION, sessions });
     },
   );
@@ -86,6 +88,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
       description: "Trigger an immediate MicroProfiler capture over USB and parse it with LibMP.",
       inputSchema: {
         sessionId: z.string().optional(),
+        experience: z.string().optional(),
+        place: z.string().optional(),
         device: z.string().optional(),
         frames: z.number().int().positive().optional(),
         tags: z.array(z.string()).optional(),
@@ -93,10 +97,12 @@ export function createMcpServer(deps: McpDeps): McpServer {
         note: z.string().optional(),
       },
     },
-    async ({ sessionId, device, frames, tags, flags, note }) => {
+    async ({ sessionId, experience, place, device, frames, tags, flags, note }) => {
       try {
         const result = await captureOnce(deps.adapter, deps.store, deps.parserRegistry, {
           sessionId,
+          experience,
+          place,
           deviceId: device,
           frames,
           tags,
@@ -115,6 +121,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       description: "Start a background live zero-code watch session (streams SurfaceFlinger FPS/thermals and auto-captures hitches).",
       inputSchema: {
+        experience: z.string().optional(),
+        place: z.string().optional(),
         device: z.string().optional(),
         durationSec: z.number().positive().optional(),
         hitchMs: z.number().positive().optional(),
@@ -126,9 +134,11 @@ export function createMcpServer(deps: McpDeps): McpServer {
         noVideo: z.boolean().optional(),
       },
     },
-    async ({ device, durationSec, hitchMs, cooldownMs, frames, tags, flags, note, noVideo }) => {
+    async ({ experience, place, device, durationSec, hitchMs, cooldownMs, frames, tags, flags, note, noVideo }) => {
       let stateRef: ActiveWatch | null = null;
       const controller = startWatchSession(deps.adapter, deps.store, deps.parserRegistry, {
+        experience,
+        place,
         deviceId: device,
         durationSec,
         hitchMs,

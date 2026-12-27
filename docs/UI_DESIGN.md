@@ -6,13 +6,18 @@ No desktop GUI framework (no Electron, no Qt). `rbxperf ui` runs a lightweight l
 
 ## 1. Layout & Views
 
+The Web UI uses a **240 px persistent left sidebar** (brand mark, connected device/temp status card, 4 primary views, and the **Experience → Place** context tree) paired with a compact **52 px top bar** (breadcrumb, Bookmark Capture, Start/Stop Watch, and a Light/Dark segmented icon toggle).
+
+### View 0: Experiences & Places (Home)
+Human-friendly organization and zero-flag configuration:
+- Card grid of Roblox **Experiences** with nested **Place** rows showing session counts, latest FPS / GPU ms / hitch count, and default graphics/hitch settings.
+- Inline drawers to **create/edit Experiences and Places** (default graphics level, Manual/Auto mode, hitch threshold ms, capture frame count, video toggle).
+- Scoped session table with 1-click **Inspect**, **Analyze**, and **Delete** (with confirmation).
+
 ### View 1: Live Monitor
 Designed to sit side-by-side with the `scrcpy` phone mirror on one monitor:
-- **Top status strip:** Device name, USB/ADB status badge, `:1338` MicroProfiler status badge, battery temp °C (color-coded green/amber/red), graphics flag chip, Start/Stop Watch button, and **Bookmark Capture** (`Space`) button.
-- **Scrolling real-time charts:**
-  - FPS (`avg` + `1% low` band) and frame time (`ms`, horizontal target lines at `16.6 ms` and `33.3 ms`)
-  - Thermal trend (`batteryTempC`) & CPU clock summary
-  - Hitch markers plotted directly on the timeline (clickable)
+- **Zero-flag Run Configuration Bar:** Pre-filled from the active Place's defaults (Graphics Level `1–10`, Manual/Auto, Hitch Threshold ms, Frames `60`/`120`, Video On/Off, Tags).
+- **KPI row & scrolling SVG charts:** FPS (`avg` + `1% low`), frame time (`ms`, dashed target lines at `16.7 ms` and `33.3 ms`), battery temp (`°C`, dashed warn line at `38°C`), and captured/suppressed hitch counts.
 - **Live event log:** Captured hitches, suppressed cooldown warnings, and toggle markers.
 
 ### View 2: Hitch Inbox

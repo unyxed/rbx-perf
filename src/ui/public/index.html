@@ -7,150 +7,370 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <div class="brand">
-        <span class="brand-dot" id="header-dot"></span>
-        <span>rbx-perf</span>
+  <div class="app-shell">
+    <!-- Persistent Left Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <span class="status-dot" id="header-dot"></span>
+        <span class="brand-name">rbx-perf</span>
+        <span class="brand-tag">USB</span>
       </div>
-      <nav class="tabs" role="tablist" aria-label="Primary views">
-        <button class="tab active" data-view="live" role="tab" aria-selected="true">Live Monitor</button>
-        <button class="tab" data-view="hitches" role="tab" aria-selected="false">Hitch Inbox</button>
-        <button class="tab" data-view="diff" role="tab" aria-selected="false">Session Diff</button>
+
+      <nav class="nav-list" role="tablist" aria-label="Primary views">
+        <button class="nav-item active" data-view="experiences" role="tab" aria-selected="true">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h5l1.5 1.5H14v7.5H2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          <span>Experiences</span>
+        </button>
+        <button class="nav-item" data-view="live" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8h3l1.8-4.5 2.6 9 1.9-4.5h3.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Live Monitor</span>
+        </button>
+        <button class="nav-item" data-view="hitches" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11M2.5 8h7M2.5 12.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></svg>
+          <span>Hitch Inbox</span>
+        </button>
+        <button class="nav-item" data-view="diff" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M11 2.5v11M2.5 5.5h5M8.5 10.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span>Session Diff</span>
+        </button>
       </nav>
-    </div>
-    <div class="topbar-right">
-      <button id="btn-refresh" class="btn btn-secondary" type="button">Refresh</button>
-      <button id="btn-theme" class="btn btn-secondary" type="button" aria-label="Toggle light or dark theme">Light</button>
-    </div>
-  </header>
 
-  <main class="workspace">
-    <!-- VIEW 1: LIVE MONITOR -->
-    <section id="view-live" class="view active">
-      <div class="panel status-strip">
-        <div class="status-pills" id="doctor-pills">
-          <span class="pill">Checking device…</span>
+      <div class="sidebar-section">
+        <div class="sidebar-section-head">
+          <span class="label">Hierarchy</span>
+          <button id="btn-sidebar-new-exp" class="icon-btn" type="button" title="New Experience" aria-label="New Experience">+</button>
         </div>
-        <div class="strip-actions">
-          <button id="btn-capture" class="btn btn-secondary" type="button">Bookmark Capture</button>
+        <div id="sidebar-tree" class="tree-list">
+          <div class="muted small">No experiences yet.</div>
+        </div>
+      </div>
+
+      <div class="sidebar-device" id="sidebar-device-card">
+        <div class="device-row">
+          <span class="status-dot" id="sidebar-device-dot"></span>
+          <span class="device-name" id="sidebar-device-name">Checking device…</span>
+        </div>
+        <div class="device-meta" id="sidebar-device-meta">USB · :1338</div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-col">
+      <header class="topbar">
+        <div class="breadcrumb" id="breadcrumb">
+          <span class="crumb-root">All Experiences</span>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-refresh" class="btn btn-ghost" type="button" title="Refresh status and sessions">
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5V6h-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Refresh</span>
+          </button>
+          <button id="btn-capture" class="btn btn-secondary" type="button">Bookmark</button>
           <button id="btn-watch-toggle" class="btn btn-primary" type="button">Start Watch</button>
-        </div>
-      </div>
-
-      <div class="kpi-grid">
-        <div class="panel kpi">
-          <span class="label">Live FPS</span>
-          <span class="kpi-value" id="kpi-fps">—</span>
-          <span class="kpi-sub" id="kpi-fps-sub">SurfaceFlinger</span>
-        </div>
-        <div class="panel kpi">
-          <span class="label">Frame Max</span>
-          <span class="kpi-value" id="kpi-framems">—</span>
-          <span class="kpi-sub">Target 16.7 / 33.3 ms</span>
-        </div>
-        <div class="panel kpi">
-          <span class="label">Battery Temp</span>
-          <span class="kpi-value" id="kpi-temp">—</span>
-          <span class="kpi-sub" id="kpi-temp-sub">Cool &lt;38°C</span>
-        </div>
-        <div class="panel kpi">
-          <span class="label">Hitches Captured</span>
-          <span class="kpi-value" id="kpi-hitches">0</span>
-          <span class="kpi-sub" id="kpi-suppressed">0 suppressed</span>
-        </div>
-      </div>
-
-      <div class="chart-grid">
-        <div class="panel chart-panel">
-          <div class="panel-header">
-            <span class="section-title">Frame Time (ms)</span>
-            <span class="muted">Dashed: 16.7 ms · 33.3 ms</span>
-          </div>
-          <svg id="chart-framems" class="sparkline" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
-        </div>
-        <div class="panel chart-panel">
-          <div class="panel-header">
-            <span class="section-title">Battery Temperature (°C)</span>
-            <span class="muted">Warn ≥38°C</span>
-          </div>
-          <svg id="chart-temp" class="sparkline" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="section-title">Live Event Log</span>
-          <span class="muted" id="watch-state-label">Idle</span>
-        </div>
-        <div id="event-log" class="event-log">
-          <div class="empty-state">No live events yet. Connect your Android phone and click Start Watch or Bookmark Capture.</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 2: HITCH INBOX -->
-    <section id="view-hitches" class="view">
-      <div class="panel inbox-toolbar">
-        <div class="toolbar-group">
-          <label class="label" for="session-select">Session</label>
-          <select id="session-select" class="select"></select>
-        </div>
-        <div class="toolbar-group">
-          <button id="btn-mode-clusters" class="btn btn-secondary active-mode" type="button">Clusters</button>
-          <button id="btn-mode-timeline" class="btn btn-secondary" type="button">Timeline</button>
-          <button id="btn-reparse" class="btn btn-secondary" type="button">Re-parse LibMP</button>
-        </div>
-      </div>
-
-      <div class="split-layout">
-        <div class="panel list-pane">
-          <div class="panel-header">
-            <span class="section-title" id="list-pane-title">Hitch Clusters</span>
-            <span class="muted" id="list-pane-count">0 items</span>
-          </div>
-          <div id="hitch-list" class="hitch-list">
-            <div class="empty-state">Select a session to inspect hitches and captures.</div>
+          <div class="theme-switch" role="group" aria-label="Theme">
+            <button id="btn-theme-light" class="theme-opt" type="button" aria-label="Light theme" title="Light theme">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </button>
+            <button id="btn-theme-dark" class="theme-opt" type="button" aria-label="Dark theme" title="Dark theme">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 9.8A5 5 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </button>
           </div>
         </div>
+      </header>
 
-        <div class="panel inspector-pane">
-          <div class="panel-header">
-            <span class="section-title" id="inspector-title">Hitch Inspector</span>
-            <a id="viewer-open-link" class="btn btn-secondary hidden" target="_blank" rel="noopener">Open Fullscreen</a>
+      <main class="workspace">
+        <!-- VIEW 1: EXPERIENCES & PLACES (HOME) -->
+        <section id="view-experiences" class="view active">
+          <div class="view-header">
+            <div>
+              <h1 class="page-title">Experiences &amp; Places</h1>
+              <p class="page-sub">Organize captures using Roblox’s own hierarchy and set per-place defaults — no CLI flags needed.</p>
+            </div>
+            <div class="toolbar-group">
+              <button id="btn-new-exp" class="btn btn-primary" type="button">+ New Experience</button>
+            </div>
           </div>
-          <div id="inspector-meta" class="inspector-meta">
-            <div class="empty-state">Select a hitch or cluster from the left pane to inspect timings, video clip, and embedded LibMP flame graph.</div>
-          </div>
-          <div id="inspector-clip-wrap" class="clip-wrap hidden">
-            <video id="inspector-video" controls preload="metadata"></video>
-          </div>
-          <div id="inspector-viewer-wrap" class="viewer-wrap hidden">
-            <iframe id="inspector-iframe" title="Embedded LibMP 1.1 MicroProfiler Viewer"></iframe>
-          </div>
-        </div>
-      </div>
-    </section>
 
-    <!-- VIEW 3: SESSION DIFF -->
-    <section id="view-diff" class="view">
-      <div class="panel diff-controls">
-        <div class="toolbar-group">
-          <label class="label" for="diff-baseline">Baseline</label>
-          <select id="diff-baseline" class="select"></select>
-        </div>
-        <div class="toolbar-group">
-          <label class="label" for="diff-candidate">Candidate</label>
-          <select id="diff-candidate" class="select"></select>
-        </div>
-        <button id="btn-run-diff" class="btn btn-primary" type="button">Compare Sessions</button>
-      </div>
+          <div id="experiences-grid" class="exp-grid">
+            <div class="panel empty-state">Loading experiences…</div>
+          </div>
 
-      <div id="diff-result" class="panel">
-        <div class="empty-state">Choose two sessions and click Compare Sessions to evaluate deltas, noise floor, and thermal drift.</div>
+          <div class="panel">
+            <div class="panel-header">
+              <div class="toolbar-group">
+                <span class="section-title" id="exp-sessions-title">Recent Sessions</span>
+                <span class="pill" id="exp-sessions-filter">All</span>
+              </div>
+              <button id="btn-clear-filter" class="btn btn-ghost hidden" type="button">Show All</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Session</th>
+                    <th>Experience / Place</th>
+                    <th>Device</th>
+                    <th>Graphics</th>
+                    <th>FPS Avg</th>
+                    <th>GPU Avg</th>
+                    <th>Hitches</th>
+                    <th class="align-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="exp-sessions-body">
+                  <tr><td colspan="8" class="empty-state">No sessions recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: LIVE MONITOR -->
+        <section id="view-live" class="view">
+          <div class="panel status-strip">
+            <div class="status-pills" id="doctor-pills">
+              <span class="pill">Checking device…</span>
+            </div>
+            <span class="muted mono small" id="watch-state-label">Idle</span>
+          </div>
+
+          <!-- Zero-Flag Run Configuration Bar -->
+          <div class="panel config-bar">
+            <div class="config-field">
+              <label class="label" for="cfg-exp">Experience</label>
+              <select id="cfg-exp" class="select"></select>
+            </div>
+            <div class="config-field">
+              <label class="label" for="cfg-place">Place</label>
+              <select id="cfg-place" class="select"></select>
+            </div>
+            <div class="config-field narrow">
+              <label class="label" for="cfg-graphics">Graphics</label>
+              <select id="cfg-graphics" class="select">
+                <option value="">Unset</option>
+                <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+                <option value="4">4</option><option value="5" selected>5</option><option value="6">6</option>
+                <option value="7">7</option><option value="8">8</option><option value="9">9</option>
+                <option value="10">10</option>
+              </select>
+            </div>
+            <div class="config-field narrow">
+              <label class="label" for="cfg-mode">Mode</label>
+              <select id="cfg-mode" class="select">
+                <option value="manual" selected>Manual</option>
+                <option value="auto">Auto</option>
+              </select>
+            </div>
+            <div class="config-field narrow">
+              <label class="label" for="cfg-hitch-ms">Hitch (ms)</label>
+              <input id="cfg-hitch-ms" class="input mono" type="number" min="16" max="500" value="45" />
+            </div>
+            <div class="config-field narrow">
+              <label class="label" for="cfg-frames">Frames</label>
+              <select id="cfg-frames" class="select">
+                <option value="60" selected>60 (~2s)</option>
+                <option value="120">120 (~4s)</option>
+                <option value="300">300 (~9s)</option>
+              </select>
+            </div>
+            <label class="check-field">
+              <input id="cfg-video" type="checkbox" checked />
+              <span>Save video clips</span>
+            </label>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="panel kpi">
+              <span class="label">Live FPS</span>
+              <span class="kpi-value" id="kpi-fps">—</span>
+              <span class="kpi-sub">SurfaceFlinger BLAST</span>
+            </div>
+            <div class="panel kpi">
+              <span class="label">Peak Frame</span>
+              <span class="kpi-value" id="kpi-framems">—</span>
+              <span class="kpi-sub">Targets 16.7 / 33.3 ms</span>
+            </div>
+            <div class="panel kpi">
+              <span class="label">Battery Temp</span>
+              <span class="kpi-value" id="kpi-temp">—</span>
+              <span class="kpi-sub" id="kpi-temp-sub">Cool &lt;38°C</span>
+            </div>
+            <div class="panel kpi">
+              <span class="label">Hitches Captured</span>
+              <span class="kpi-value" id="kpi-hitches">0</span>
+              <span class="kpi-sub" id="kpi-suppressed">0 suppressed</span>
+            </div>
+          </div>
+
+          <div class="chart-grid">
+            <div class="panel chart-panel">
+              <div class="panel-header">
+                <span class="section-title">Frame Time (ms)</span>
+                <span class="muted small mono" id="chart-framems-readout">Dashed: 16.7 · 33.3 ms</span>
+              </div>
+              <svg id="chart-framems" class="sparkline" viewBox="0 0 600 180" preserveAspectRatio="none"></svg>
+            </div>
+            <div class="panel chart-panel">
+              <div class="panel-header">
+                <span class="section-title">Battery Temperature (°C)</span>
+                <span class="muted small mono" id="chart-temp-readout">Warn ≥38°C · Throttle ≥42°C</span>
+              </div>
+              <svg id="chart-temp" class="sparkline" viewBox="0 0 600 180" preserveAspectRatio="none"></svg>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="section-title">Live Event Log</span>
+              <span class="muted small">Latest events appear at the top</span>
+            </div>
+            <div id="event-log" class="event-log">
+              <div class="empty-state">No live events yet. Select an Experience / Place above and click Start Watch or Bookmark.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: HITCH INBOX -->
+        <section id="view-hitches" class="view">
+          <div class="panel inbox-toolbar">
+            <div class="toolbar-group">
+              <label class="label" for="session-select">Session</label>
+              <select id="session-select" class="select wide"></select>
+            </div>
+            <div class="toolbar-group">
+              <div class="segmented">
+                <button id="btn-mode-clusters" class="seg-btn active" type="button">Clusters</button>
+                <button id="btn-mode-timeline" class="seg-btn" type="button">Timeline</button>
+              </div>
+              <button id="btn-reparse" class="btn btn-secondary" type="button">Re-parse LibMP</button>
+            </div>
+          </div>
+
+          <div class="split-layout">
+            <div class="panel list-pane">
+              <div class="panel-header">
+                <span class="section-title" id="list-pane-title">Hitch Clusters</span>
+                <span class="muted small mono" id="list-pane-count">0 items</span>
+              </div>
+              <div id="hitch-list" class="hitch-list">
+                <div class="empty-state">Select a session to inspect hitches.</div>
+              </div>
+            </div>
+
+            <div class="panel inspector-pane">
+              <div class="panel-header">
+                <span class="section-title mono" id="inspector-title">Hitch Inspector</span>
+                <div class="toolbar-group">
+                  <button id="btn-expand-viewer" class="btn btn-ghost hidden" type="button">Expand Height</button>
+                  <a id="viewer-open-link" class="btn btn-secondary hidden" target="_blank" rel="noopener">Fullscreen</a>
+                </div>
+              </div>
+              <div id="inspector-meta" class="inspector-meta">
+                <div class="empty-state">Select a hitch or cluster from the left pane to inspect timings, top CPU scopes, synced video clip, and the embedded LibMP 1.1 flame graph.</div>
+              </div>
+              <div id="inspector-clip-wrap" class="clip-wrap hidden">
+                <video id="inspector-video" controls preload="metadata"></video>
+              </div>
+              <div id="inspector-viewer-wrap" class="viewer-wrap hidden">
+                <iframe id="inspector-iframe" title="Embedded LibMP 1.1 MicroProfiler Viewer"></iframe>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: SESSION DIFF -->
+        <section id="view-diff" class="view">
+          <div class="panel diff-controls">
+            <div class="toolbar-group">
+              <label class="label" for="diff-baseline">Baseline</label>
+              <select id="diff-baseline" class="select wide"></select>
+            </div>
+            <div class="toolbar-group">
+              <label class="label" for="diff-candidate">Candidate</label>
+              <select id="diff-candidate" class="select wide"></select>
+            </div>
+            <button id="btn-run-diff" class="btn btn-primary" type="button">Compare Sessions</button>
+          </div>
+
+          <div id="diff-result" class="panel">
+            <div class="empty-state">Choose two sessions and click Compare Sessions to evaluate deltas, noise floor, graphics flags, and thermal drift.</div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Create Experience -->
+  <div id="modal-exp" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-exp-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 id="modal-exp-title" class="section-title">New Experience</h2>
+        <button class="icon-btn" type="button" data-close="modal-exp" aria-label="Close">×</button>
       </div>
-    </section>
-  </main>
+      <form id="form-exp" class="modal-form">
+        <label class="field">
+          <span class="label">Display Name</span>
+          <input id="exp-name" class="input" type="text" placeholder="e.g. Sail Me!" required />
+        </label>
+        <label class="field">
+          <span class="label">Universe ID (optional)</span>
+          <input id="exp-universe" class="input mono" type="text" placeholder="e.g. 10335163811" />
+        </label>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" data-close="modal-exp">Cancel</button>
+          <button class="btn btn-primary" type="submit">Create Experience</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create Place -->
+  <div id="modal-place" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-place-title">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 id="modal-place-title" class="section-title">Add Place</h2>
+        <button class="icon-btn" type="button" data-close="modal-place" aria-label="Close">×</button>
+      </div>
+      <form id="form-place" class="modal-form">
+        <input id="place-exp-slug" type="hidden" />
+        <label class="field">
+          <span class="label">Place Name</span>
+          <input id="place-name" class="input" type="text" placeholder="e.g. Blue Horizon Arena" required />
+        </label>
+        <label class="field">
+          <span class="label">Place ID (optional)</span>
+          <input id="place-id" class="input mono" type="text" placeholder="e.g. 119691071998108" />
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span class="label">Default Graphics</span>
+            <select id="place-graphics" class="select">
+              <option value="5" selected>5</option>
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+              <option value="4">4</option><option value="6">6</option><option value="7">7</option>
+              <option value="8">8</option><option value="9">9</option><option value="10">10</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="label">Default Hitch (ms)</span>
+            <input id="place-hitch-ms" class="input mono" type="number" min="16" max="500" value="45" />
+          </label>
+          <label class="field">
+            <span class="label">Frames</span>
+            <select id="place-frames" class="select">
+              <option value="60" selected>60</option>
+              <option value="120">120</option>
+              <option value="300">300</option>
+            </select>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" data-close="modal-place">Cancel</button>
+          <button class="btn btn-primary" type="submit">Save Place</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>

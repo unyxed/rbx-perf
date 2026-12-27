@@ -153,9 +153,53 @@ export interface SessionConfig {
   captureFrames: number;
 }
 
+export interface PlaceDefaults {
+  graphics?: string;
+  graphicsMode?: "manual" | "auto";
+  hitchMs?: number;
+  frames?: number;
+  video?: boolean;
+  tags?: string[];
+}
+
+export interface PlaceConfig {
+  slug: string;
+  name: string;
+  placeId?: string | null;
+  defaults: PlaceDefaults;
+}
+
+export interface ExperienceConfig {
+  schemaVersion: string;
+  slug: string;
+  name: string;
+  universeId?: string | null;
+  createdAt: string;
+  places: Record<string, PlaceConfig>;
+}
+
+export interface PlaceSummaryView extends PlaceConfig {
+  sessionCount: number;
+  latestSessionId: string | null;
+  latestFpsAvg: number | null;
+  latestGpuMs: number | null;
+  latestHitches: number | null;
+}
+
+export interface ExperienceSummaryView {
+  slug: string;
+  name: string;
+  universeId: string | null;
+  createdAt: string;
+  sessionCount: number;
+  places: PlaceSummaryView[];
+}
+
 export interface SessionMeta {
   schemaVersion: string;
   sessionId: string;
+  experience?: string;
+  place?: string;
   startedAt: string;
   endedAt: string | null;
   adapter: AdapterKind;
@@ -251,12 +295,15 @@ export type TimelineEntry =
 
 export interface SessionListEntry {
   sessionId: string;
+  experience: string;
+  place: string;
   startedAt: string;
   endedAt: string | null;
   adapter: AdapterKind;
   deviceModel: string | null;
   tags: string[];
   flags: Record<string, string>;
+  fpsAvg: number | null;
   hitchesCaptured: number | null;
   avgGpuMs: number | null;
 }

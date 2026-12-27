@@ -1,21 +1,26 @@
 # Data Formats & Session Layout
 
-Every profiling session is stored as an **immutable, self-contained directory** under `sessions/` so sessions can be analyzed offline, shared between tools/agents, and diffed reliably.
+Every profiling session is stored as an **immutable, self-contained directory** under `sessions/`, organized using **Roblox's own hierarchy (`Experience → Place → Session`)** so captures scale cleanly across multiple games and places:
 
 ```text
 sessions/
-└── 20261227-143022_battle-smoke/
-    ├── meta.json          # Device, OS, tags, flags, thresholds, tool versions
-    ├── timeline.jsonl     # Append-only live samples (FPS/frame stats + thermals + markers)
-    ├── hitches.json       # Parsed hitch events + recurring-hitch clusters
-    ├── summary.json       # Rolled-up session metrics, health flags, and bottlenecks
-    ├── captures/
-    │   ├── hitch_0001.html
-    │   └── hitch_0002.html
-    └── clips/
-        ├── hitch_0001.mp4
-        └── hitch_0002.mp4
+└── sail-me/
+    ├── experience.json    # Experience display name, slug, universeId, and place defaults
+    └── blue-horizon/
+        └── 20261227-143022_battle-smoke/
+            ├── meta.json          # Experience/place, device, OS, tags, flags, thresholds, parser
+            ├── timeline.jsonl     # Append-only live samples (FPS/frame stats + thermals + markers)
+            ├── hitches.json       # Parsed hitch events + recurring-hitch clusters
+            ├── summary.json       # Rolled-up session metrics, health flags, and bottlenecks
+            ├── captures/
+            │   ├── hitch_0001.html
+            │   └── hitch_0002.html
+            └── clips/
+                ├── hitch_0001.mp4
+                └── hitch_0002.mp4
 ```
+
+Existing flat legacy folders (`sessions/<sessionId>/`) remain readable and show up under `unassigned / default`. All CLI and MCP commands resolve `<sessionId>` automatically across both nested and flat layouts.
 
 All timestamps are ISO-8601 UTC strings plus monotonic `tMs` offsets from session start. Unknown or unavailable counters are strictly `null` (never `0` or fabricated values).
 

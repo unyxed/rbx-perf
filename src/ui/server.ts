@@ -143,16 +143,96 @@ export function createUiServer(deps: UiDeps): Server {
         return;
       }
 
+      // API: experiences list
+      if (method === "GET" && pathname === "/api/experiences") {
+        const experiences = await deps.store.listExperiences();
+        sendJson(res, 200, { schemaVersion: SCHEMA_VERSION, experiences });
+        return;
+      }
+
+      // API: create/update experience
+      if (method === "POST" && pathname === "/api/experiences") {
+        const body = await readBodyJson(req);
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          sendJson(res, 400, { error: "Field 'name' is required." });
+          return;
+        }
+        const exp = await deps.store.upsertExperience({
+          name,
+          slug: typeof body.slug === "string" ? body.slug : undefined,
+          universeId: typeof body.universeId === "string" ? body.universeId : null,
+        });
+        sendJson(res, 200, exp);
+        return;
+      }
+
+      // API: create/update place under an experience
+      const placeMatch = pathname.match(/^\/api\/experiences\/([^/]+)\/places$/);
+      if (method === "POST" && placeMatch?.[1]) {
+        const expSlug = decodeURIComponent(placeMatch[1]);
+        if (!isSafeSegment(expSlug)) {
+          sendJson(res, 400, { error: "Invalid experience slug" });
+          return;
+        }
+        const body = await readBodyJson(req);
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          sendJson(res, 400, { error: "Field 'name' is required." });
+          return;
+        }
+        const defaults =
+          body.defaults && typeof body.defaults === "object"
+            ? (body.defaults as Record<string, unknown>)
+            : {};
+        const place = await deps.store.upsertPlace(expSlug, {
+          name,
+          slug: typeof body.slug === "string" ? body.slug : undefined,
+          placeId: typeof body.placeId === "string" ? body.placeId : null,
+          defaults: {
+            graphics: typeof defaults.graphics === "string" ? defaults.graphics : undefined,
+            graphicsMode:
+              defaults.graphicsMode === "auto" || defaults.graphicsMode === "manual"
+                ? defaults.graphicsMode
+                : undefined,
+            hitchMs: typeof defaults.hitchMs === "number" ? defaults.hitchMs : undefined,
+            frames: typeof defaults.frames === "number" ? defaults.frames : undefined,
+            video: typeof defaults.video === "boolean" ? defaults.video : undefined,
+            tags: Array.isArray(defaults.tags) ? defaults.tags.map(String) : undefined,
+          },
+        });
+        sendJson(res, 200, place);
+        return;
+      }
+
       // API: sessions list
       if (method === "GET" && pathname === "/api/sessions") {
+        const experience = reqUrl.searchParams.get("experience") ?? undefined;
+        const place = reqUrl.searchParams.get("place") ?? undefined;
         const tag = reqUrl.searchParams.get("tag") ?? undefined;
-        const sessions = await deps.store.listSessions({ tag });
+        const sessions = await deps.store.listSessions({ experience, place, tag });
         sendJson(res, 200, { schemaVersion: SCHEMA_VERSION, sessions });
         return;
       }
 
-      // API: single session detail
+      // API: delete session
       const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
+      if (method === "DELETE" && sessionMatch?.[1]) {
+        const sessionId = decodeURIComponent(sessionMatch[1]);
+        if (!isSafeSegment(sessionId)) {
+          sendJson(res, 400, { error: "Invalid session ID" });
+          return;
+        }
+        const deleted = await deps.store.deleteSession(sessionId);
+        if (!deleted) {
+          sendJson(res, 404, { error: "Session not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, deleted: sessionId });
+        return;
+      }
+
+      // API: single session detail
       if (method === "GET" && sessionMatch?.[1]) {
         const sessionId = decodeURIComponent(sessionMatch[1]);
         if (!isSafeSegment(sessionId)) {
@@ -199,8 +279,9 @@ export function createUiServer(deps: UiDeps): Server {
           sendJson(res, 400, { error: "Invalid path segment" });
           return;
         }
-        const dumpPath = join(deps.store.capturesDir(sessionId), `${hitchId}.html`);
-        if (!existsSync(dumpPath)) {
+        const sessionPath = await deps.store.resolveSessionDir(sessionId);
+        const dumpPath = sessionPath ? join(sessionPath, "captures", `${hitchId}.html`) : null;
+        if (!dumpPath || !existsSync(dumpPath)) {
           sendJson(res, 404, { error: "Capture dump not found" });
           return;
         }
@@ -220,8 +301,9 @@ export function createUiServer(deps: UiDeps): Server {
           sendJson(res, 400, { error: "Invalid path segment" });
           return;
         }
-        const clipPath = join(deps.store.clipsDir(sessionId), `${hitchId}.mp4`);
-        if (!existsSync(clipPath)) {
+        const sessionPath = await deps.store.resolveSessionDir(sessionId);
+        const clipPath = sessionPath ? join(sessionPath, "clips", `${hitchId}.mp4`) : null;
+        if (!clipPath || !existsSync(clipPath)) {
           sendJson(res, 404, { error: "Video clip not found" });
           return;
         }
@@ -271,9 +353,16 @@ export function createUiServer(deps: UiDeps): Server {
         }
         const body = await readBodyJson(req);
         const frames = typeof body.frames === "number" ? body.frames : 60;
+        const flags: Record<string, string> = {};
+        if (typeof body.graphics === "string" && body.graphics) flags.graphics = body.graphics;
+        if (typeof body.graphicsMode === "string" && body.graphicsMode) flags.graphicsMode = body.graphicsMode;
         const result = await captureOnce(deps.adapter, deps.store, deps.parserRegistry, {
+          experience: typeof body.experience === "string" ? body.experience : undefined,
+          place: typeof body.place === "string" ? body.place : undefined,
           frames,
+          flags,
           tags: Array.isArray(body.tags) ? body.tags.map(String) : ["ui"],
+          note: typeof body.note === "string" ? body.note : undefined,
         });
         sendJson(res, 200, result);
         return;
@@ -290,11 +379,18 @@ export function createUiServer(deps: UiDeps): Server {
           return;
         }
         const body = await readBodyJson(req);
+        const flags: Record<string, string> = {};
+        if (typeof body.graphics === "string" && body.graphics) flags.graphics = body.graphics;
+        if (typeof body.graphicsMode === "string" && body.graphicsMode) flags.graphicsMode = body.graphicsMode;
         const controller = startWatchSession(deps.adapter, deps.store, deps.parserRegistry, {
+          experience: typeof body.experience === "string" ? body.experience : undefined,
+          place: typeof body.place === "string" ? body.place : undefined,
           hitchMs: typeof body.hitchMs === "number" ? body.hitchMs : 45,
           frames: typeof body.frames === "number" ? body.frames : 60,
           video: body.video !== false,
+          flags,
           tags: Array.isArray(body.tags) ? body.tags.map(String) : ["live"],
+          note: typeof body.note === "string" ? body.note : undefined,
           onEvent: (event) => {
             broadcast(event);
             if (event.type === "stopped") {

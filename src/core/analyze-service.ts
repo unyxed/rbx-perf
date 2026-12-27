@@ -52,8 +52,9 @@ export async function analyzeSession(
   let reparsed = false;
   if (options.reparse) {
     reparsed = true;
+    const sessionPath = (await store.resolveSessionDir(sessionId)) ?? store.sessionDir(sessionId);
     for (const hitch of hitchesDoc.hitches) {
-      const fullPath = join(store.sessionDir(sessionId), hitch.dumpPath);
+      const fullPath = join(sessionPath, hitch.dumpPath);
       const parsed = await parserRegistry.parseBest(fullPath, { topScopes: Math.max(5, topLimit) });
       hitch.parserUsed = parsed.parserName;
       hitch.peakFrame = parsed.peakFrame;

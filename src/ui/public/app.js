@@ -1,10 +1,20 @@
 (() => {
   "use strict";
 
+  const VIEW_LABELS = {
+    experiences: "Experiences",
+    live: "Live Monitor",
+    hitches: "Hitch Inbox",
+    diff: "Session Diff",
+  };
+
   const state = {
     theme: "dark",
-    view: "live",
+    view: "experiences",
+    experiences: [],
     sessions: [],
+    filterExp: null,
+    filterPlace: null,
     currentSessionData: null,
     listMode: "clusters",
     selectedKey: null,
@@ -16,6 +26,14 @@
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function escapeHtml(str) {
+    return String(str)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+  }
 
   function initTheme() {
     const saved = localStorage.getItem("rbx-perf-theme");
@@ -29,13 +47,29 @@
 
   function applyTheme() {
     document.documentElement.setAttribute("data-theme", state.theme);
-    $("btn-theme").textContent = state.theme === "dark" ? "Light" : "Dark";
+    $("btn-theme-light").classList.toggle("active", state.theme === "light");
+    $("btn-theme-dark").classList.toggle("active", state.theme === "dark");
     localStorage.setItem("rbx-perf-theme", state.theme);
+  }
+
+  function updateBreadcrumb() {
+    const parts = [];
+    if (state.filterExp) {
+      const exp = state.experiences.find((e) => e.slug === state.filterExp);
+      parts.push(`<span class="crumb-root">${escapeHtml(exp?.name || state.filterExp)}</span>`);
+      if (state.filterPlace) {
+        const pl = exp?.places.find((p) => p.slug === state.filterPlace);
+        parts.push(`<span class="crumb-sep">/</span><span>${escapeHtml(pl?.name || state.filterPlace)}</span>`);
+      }
+      parts.push(`<span class="crumb-sep">/</span>`);
+    }
+    parts.push(`<span class="crumb-current">${escapeHtml(VIEW_LABELS[state.view] || state.view)}</span>`);
+    $("breadcrumb").innerHTML = parts.join(" ");
   }
 
   function setView(view) {
     state.view = view;
-    document.querySelectorAll(".tab").forEach((btn) => {
+    document.querySelectorAll(".nav-item").forEach((btn) => {
       const active = btn.dataset.view === view;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
@@ -43,6 +77,15 @@
     document.querySelectorAll(".view").forEach((sec) => {
       sec.classList.toggle("active", sec.id === `view-${view}`);
     });
+    updateBreadcrumb();
+  }
+
+  function openModal(id) {
+    $(id).classList.remove("hidden");
+  }
+
+  function closeModal(id) {
+    $(id).classList.add("hidden");
   }
 
   function appendLog(text, level = "info") {
@@ -65,84 +108,350 @@
     while (log.children.length > 80) log.lastChild.remove();
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;");
-  }
-
   function drawSparkline(svgId, values, opts) {
     const svg = $(svgId);
     const w = 600;
-    const h = 160;
-    const pad = 12;
-    const maxVal = opts.max ?? Math.max(opts.minTop || 10, ...values, 1);
+    const h = 180;
+    const padL = 36;
+    const padR = 10;
+    const padT = 14;
+    const padB = 14;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
     const minVal = opts.min ?? 0;
+    const maxVal = opts.max ?? Math.max(opts.minTop || 10, ...values, 1);
     const span = Math.max(1, maxVal - minVal);
-    const toY = (v) => h - pad - ((Math.min(maxVal, Math.max(minVal, v)) - minVal) / span) * (h - pad * 2);
+    const toY = (v) => padT + plotH - ((Math.min(maxVal, Math.max(minVal, v)) - minVal) / span) * plotH;
+
+    const axisLabels = [minVal, (minVal + maxVal) / 2, maxVal]
+      .map(
+        (v) =>
+          `<text x="${padL - 6}" y="${(toY(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="var(--ink-muted)" font-family="ui-monospace, monospace">${Math.round(v)}</text>`,
+      )
+      .join("");
 
     const guides = (opts.guides || [])
       .filter((g) => g >= minVal && g <= maxVal)
       .map((g) => {
         const y = toY(g).toFixed(1);
-        return `<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="var(--border-strong)" stroke-dasharray="4 4" stroke-width="1"/>`;
+        return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--border-strong)" stroke-dasharray="4 4" stroke-width="1"/>`;
       })
       .join("");
 
-    let polyline = "";
+    let shape = "";
     if (values.length >= 2) {
-      const step = w / Math.max(1, values.length - 1);
-      const pts = values.map((v, i) => `${(i * step).toFixed(1)},${toY(v).toFixed(1)}`).join(" ");
-      polyline = `<polyline fill="none" stroke="${opts.color}" stroke-width="2" points="${pts}"/>`;
+      const step = plotW / Math.max(1, values.length - 1);
+      const pts = values.map((v, i) => `${(padL + i * step).toFixed(1)},${toY(v).toFixed(1)}`);
+      const base = (padT + plotH).toFixed(1);
+      const firstX = padL.toFixed(1);
+      const lastX = (padL + (values.length - 1) * step).toFixed(1);
+      shape =
+        `<polygon points="${firstX},${base} ${pts.join(" ")} ${lastX},${base}" fill="${opts.fill}" />` +
+        `<polyline fill="none" stroke="${opts.color}" stroke-width="2" stroke-linejoin="round" points="${pts.join(" ")}" />`;
     }
-    svg.innerHTML = guides + polyline;
+    svg.innerHTML = axisLabels + guides + shape;
   }
 
   async function refreshDoctor() {
     try {
       const res = await fetch("/api/doctor");
       const report = await res.json();
-      const dot = $("header-dot");
-      dot.className = "brand-dot " + (report.exitCode === 0 ? "ready" : report.exitCode === 2 ? "warn" : "fail");
+      const statusClass = report.exitCode === 0 ? "ready" : report.exitCode === 2 ? "warn" : "fail";
+      $("header-dot").className = `status-dot ${statusClass}`;
+      $("sidebar-device-dot").className = `status-dot ${statusClass}`;
+
+      const infoCheck = report.checks.find((c) => c.id === "device.info");
+      const tempCheck = report.checks.find((c) => c.id === "device.battery_temp");
+      const mpCheck = report.checks.find((c) => c.id === "microprofiler.reachable");
+      $("sidebar-device-name").textContent = infoCheck ? infoCheck.summary : report.ready ? "USB Ready" : "No Device";
+      $("sidebar-device-meta").textContent = [
+        tempCheck?.data?.batteryTempC != null ? `${tempCheck.data.batteryTempC}°C` : null,
+        mpCheck?.status === "pass" ? ":1338 ON" : ":1338 OFF",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Run doctor";
 
       const pills = $("doctor-pills");
       pills.innerHTML = report.checks
-        .filter((c) => ["adb.device", "device.info", "device.roblox", "device.battery_temp", "microprofiler.reachable", "parser.available"].includes(c.id))
-        .map((c) => `<span class="pill ${c.status}" title="${escapeHtml(c.hint || c.detail || "")}">${escapeHtml(c.id)}: ${escapeHtml(c.summary)}</span>`)
+        .filter((c) =>
+          ["adb.device", "device.info", "device.roblox", "device.battery_temp", "microprofiler.reachable", "parser.available"].includes(c.id),
+        )
+        .map(
+          (c) =>
+            `<span class="pill ${c.status}" title="${escapeHtml(c.hint || c.detail || "")}">${escapeHtml(c.summary)}</span>`,
+        )
         .join("");
     } catch (err) {
       $("doctor-pills").innerHTML = `<span class="pill fail">doctor error: ${escapeHtml(err.message)}</span>`;
     }
   }
 
-  async function refreshSessions() {
-    const res = await fetch("/api/sessions");
-    const data = await res.json();
-    state.sessions = data.sessions || [];
+  async function refreshAll() {
+    const [expRes, sessRes] = await Promise.all([fetch("/api/experiences"), fetch("/api/sessions")]);
+    const expData = await expRes.json();
+    const sessData = await sessRes.json();
+    state.experiences = expData.experiences || [];
+    state.sessions = sessData.sessions || [];
 
-    const optionsHtml = state.sessions.length
-      ? state.sessions
-          .map((s) => `<option value="${escapeHtml(s.sessionId)}">${escapeHtml(s.sessionId)} (${escapeHtml(s.deviceModel || "unknown")})</option>`)
+    renderSidebarTree();
+    renderExperiencesView();
+    populateConfigSelectors();
+    populateSessionSelectors();
+    updateBreadcrumb();
+  }
+
+  function renderSidebarTree() {
+    const tree = $("sidebar-tree");
+    if (!state.experiences.length) {
+      tree.innerHTML = `<div class="muted small" style="padding:4px 8px;">No experiences yet.</div>`;
+      return;
+    }
+
+    tree.innerHTML = state.experiences
+      .map(
+        (exp) => `
+        <div class="tree-exp">
+          <button class="tree-exp-btn" data-exp="${escapeHtml(exp.slug)}" type="button">
+            <span>${escapeHtml(exp.name)}</span>
+            <span class="tree-count">${exp.sessionCount}</span>
+          </button>
+          ${exp.places
+            .map(
+              (pl) => `
+            <button class="tree-place-btn ${state.filterExp === exp.slug && state.filterPlace === pl.slug ? "active" : ""}"
+                    data-exp="${escapeHtml(exp.slug)}" data-place="${escapeHtml(pl.slug)}" type="button">
+              <span>${escapeHtml(pl.name)}</span>
+              <span class="tree-count">${pl.sessionCount}</span>
+            </button>`,
+            )
+            .join("")}
+        </div>`,
+      )
+      .join("");
+
+    tree.querySelectorAll(".tree-exp-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filterExp = btn.dataset.exp;
+        state.filterPlace = null;
+        renderSidebarTree();
+        renderExperiencesView();
+        updateBreadcrumb();
+        setView("experiences");
+      });
+    });
+
+    tree.querySelectorAll(".tree-place-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filterExp = btn.dataset.exp;
+        state.filterPlace = btn.dataset.place;
+        renderSidebarTree();
+        renderExperiencesView();
+        populateConfigSelectors();
+        populateSessionSelectors();
+        updateBreadcrumb();
+      });
+    });
+  }
+
+  function renderExperiencesView() {
+    const grid = $("experiences-grid");
+    if (!state.experiences.length) {
+      grid.innerHTML = `<div class="panel empty-state">Click <strong>+ New Experience</strong> to organize captures by Roblox experience and place.</div>`;
+    } else {
+      grid.innerHTML = state.experiences
+        .map(
+          (exp) => `
+          <div class="exp-card">
+            <div class="exp-card-head">
+              <div>
+                <h2 class="exp-title">${escapeHtml(exp.name)}</h2>
+                <div class="exp-sub">${escapeHtml(exp.slug)}${exp.universeId ? ` · Universe ${escapeHtml(exp.universeId)}` : ""} · ${exp.sessionCount} sessions</div>
+              </div>
+              <button class="btn btn-secondary" type="button" data-add-place="${escapeHtml(exp.slug)}">+ Place</button>
+            </div>
+            <div class="place-rows">
+              ${
+                exp.places.length
+                  ? exp.places
+                      .map(
+                        (pl) => `
+                    <div class="place-row">
+                      <div class="place-info">
+                        <div class="place-name">${escapeHtml(pl.name)}</div>
+                        <div class="place-metrics">
+                          ${pl.sessionCount} runs
+                          ${pl.latestFpsAvg !== null ? ` · ${pl.latestFpsAvg} FPS` : ""}
+                          ${pl.latestGpuMs !== null ? ` · GPU ${pl.latestGpuMs} ms` : ""}
+                          ${pl.defaults?.graphics ? ` · gfx ${escapeHtml(pl.defaults.graphics)}` : ""}
+                        </div>
+                      </div>
+                      <div class="toolbar-group">
+                        <button class="btn btn-ghost" type="button" data-open-place="${escapeHtml(exp.slug)}::${escapeHtml(pl.slug)}">Inbox</button>
+                        <button class="btn btn-secondary" type="button" data-watch-place="${escapeHtml(exp.slug)}::${escapeHtml(pl.slug)}">Watch</button>
+                      </div>
+                    </div>`,
+                      )
+                      .join("")
+                  : `<div class="muted small">No places added yet.</div>`
+              }
+            </div>
+          </div>`,
+        )
+        .join("");
+
+      grid.querySelectorAll("[data-add-place]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          $("place-exp-slug").value = btn.dataset.addPlace;
+          $("place-name").value = "";
+          $("place-id").value = "";
+          openModal("modal-place");
+        });
+      });
+
+      grid.querySelectorAll("[data-open-place]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const [exp, pl] = btn.dataset.openPlace.split("::");
+          state.filterExp = exp;
+          state.filterPlace = pl;
+          renderSidebarTree();
+          populateSessionSelectors();
+          setView("hitches");
+        });
+      });
+
+      grid.querySelectorAll("[data-watch-place]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const [exp, pl] = btn.dataset.watchPlace.split("::");
+          state.filterExp = exp;
+          state.filterPlace = pl;
+          renderSidebarTree();
+          populateConfigSelectors();
+          setView("live");
+        });
+      });
+    }
+
+    // Filtered sessions table
+    const filtered = state.sessions.filter((s) => {
+      if (state.filterExp && s.experience !== state.filterExp) return false;
+      if (state.filterPlace && s.place !== state.filterPlace) return false;
+      return true;
+    });
+
+    const hasFilter = Boolean(state.filterExp || state.filterPlace);
+    $("exp-sessions-filter").textContent = hasFilter
+      ? `${state.filterExp || "all"}${state.filterPlace ? ` / ${state.filterPlace}` : ""}`
+      : "All";
+    $("btn-clear-filter").classList.toggle("hidden", !hasFilter);
+
+    const tbody = $("exp-sessions-body");
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No sessions match this filter.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
+      .map(
+        (s) => `
+        <tr>
+          <td class="mono">${escapeHtml(s.sessionId)}</td>
+          <td class="mono small">${escapeHtml(s.experience)} / ${escapeHtml(s.place)}</td>
+          <td>${escapeHtml(s.deviceModel || "—")}</td>
+          <td class="mono">${escapeHtml(s.flags?.graphics || "—")}</td>
+          <td class="mono">${s.fpsAvg !== null ? s.fpsAvg : "—"}</td>
+          <td class="mono">${s.avgGpuMs !== null ? `${s.avgGpuMs} ms` : "—"}</td>
+          <td class="mono">${s.hitchesCaptured ?? 0}</td>
+          <td class="align-right">
+            <button class="btn btn-ghost" type="button" data-inspect-session="${escapeHtml(s.sessionId)}">Inspect</button>
+            <button class="btn btn-danger-ghost" type="button" data-delete-session="${escapeHtml(s.sessionId)}" title="Delete session">Delete</button>
+          </td>
+        </tr>`,
+      )
+      .join("");
+
+    tbody.querySelectorAll("[data-inspect-session]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.dataset.inspectSession;
+        setView("hitches");
+        $("session-select").value = sid;
+        state.selectedKey = null;
+        await loadSession(sid);
+      });
+    });
+
+    tbody.querySelectorAll("[data-delete-session]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const sid = btn.dataset.deleteSession;
+        if (!confirm(`Delete session "${sid}" and its local captures?`)) return;
+        const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}`, { method: "DELETE" });
+        if (res.ok) await refreshAll();
+      });
+    });
+  }
+
+  function populateConfigSelectors() {
+    const expSel = $("cfg-exp");
+    const opts = state.experiences.length
+      ? state.experiences
+          .filter((e) => e.slug !== "unassigned")
+          .concat(state.experiences.filter((e) => e.slug === "unassigned"))
+          .map((e) => `<option value="${escapeHtml(e.slug)}">${escapeHtml(e.name)}</option>`)
+          .join("")
+      : `<option value="unassigned">Unassigned</option>`;
+    expSel.innerHTML = opts;
+    if (state.filterExp) expSel.value = state.filterExp;
+    updateConfigPlaces();
+  }
+
+  function updateConfigPlaces() {
+    const expSlug = $("cfg-exp").value;
+    const exp = state.experiences.find((e) => e.slug === expSlug);
+    const placeSel = $("cfg-place");
+    const places = exp?.places || [];
+    placeSel.innerHTML = places.length
+      ? places.map((p) => `<option value="${escapeHtml(p.slug)}">${escapeHtml(p.name)}</option>`).join("")
+      : `<option value="default">Default</option>`;
+    if (state.filterPlace && places.some((p) => p.slug === state.filterPlace)) {
+      placeSel.value = state.filterPlace;
+    }
+    const activePlace = places.find((p) => p.slug === placeSel.value);
+    if (activePlace?.defaults) {
+      if (activePlace.defaults.graphics) $("cfg-graphics").value = activePlace.defaults.graphics;
+      if (activePlace.defaults.graphicsMode) $("cfg-mode").value = activePlace.defaults.graphicsMode;
+      if (activePlace.defaults.hitchMs) $("cfg-hitch-ms").value = String(activePlace.defaults.hitchMs);
+      if (activePlace.defaults.frames) $("cfg-frames").value = String(activePlace.defaults.frames);
+      if (typeof activePlace.defaults.video === "boolean") $("cfg-video").checked = activePlace.defaults.video;
+    }
+  }
+
+  function populateSessionSelectors() {
+    const scoped = state.sessions.filter((s) => {
+      if (state.filterExp && s.experience !== state.filterExp) return false;
+      if (state.filterPlace && s.place !== state.filterPlace) return false;
+      return true;
+    });
+    const list = scoped.length ? scoped : state.sessions;
+    const html = list.length
+      ? list
+          .map(
+            (s) =>
+              `<option value="${escapeHtml(s.sessionId)}">${escapeHtml(s.sessionId)} · ${escapeHtml(s.experience)}/${escapeHtml(s.place)}</option>`,
+          )
           .join("")
       : `<option value="">No sessions yet</option>`;
 
-    const prevSession = $("session-select").value;
-    $("session-select").innerHTML = optionsHtml;
-    $("diff-baseline").innerHTML = optionsHtml;
-    $("diff-candidate").innerHTML = optionsHtml;
+    const prev = $("session-select").value;
+    $("session-select").innerHTML = html;
+    $("diff-baseline").innerHTML = html;
+    $("diff-candidate").innerHTML = html;
 
-    if (prevSession && state.sessions.some((s) => s.sessionId === prevSession)) {
-      $("session-select").value = prevSession;
+    if (prev && list.some((s) => s.sessionId === prev)) $("session-select").value = prev;
+    if (list.length >= 2) {
+      $("diff-baseline").value = list[1].sessionId;
+      $("diff-candidate").value = list[0].sessionId;
     }
-    if (state.sessions.length >= 2) {
-      $("diff-baseline").value = state.sessions[1].sessionId;
-      $("diff-candidate").value = state.sessions[0].sessionId;
-    }
-
     if ($("session-select").value) {
-      await loadSession($("session-select").value);
+      void loadSession($("session-select").value);
     }
   }
 
@@ -178,14 +487,17 @@
         list.innerHTML = `<div class="empty-state">No clusters yet.</div>`;
         return;
       }
+      const maxSeverity = Math.max(...clusters.map((c) => c.severityScore), 1);
       list.innerHTML = clusters
-        .map(
-          (c) => `
-          <button class="list-item ${state.selectedKey === c.signature ? "selected" : ""}" data-kind="cluster" data-key="${escapeHtml(c.signature)}">
+        .map((c) => {
+          const pct = Math.max(8, Math.round((c.severityScore / maxSeverity) * 100));
+          return `
+          <button class="list-item ${state.selectedKey === c.signature ? "selected" : ""}" data-kind="cluster" data-key="${escapeHtml(c.signature)}" type="button">
             <div class="item-title">${escapeHtml(c.signature)}</div>
-            <div class="item-meta">${c.count}x · avg ${c.avgMs} ms · max ${c.maxMs} ms · severity ${c.severityScore}</div>
-          </button>`,
-        )
+            <div class="item-meta">${c.count}× · avg ${c.avgMs} ms · max ${c.maxMs} ms</div>
+            <div class="severity-track"><div class="severity-fill" style="width:${pct}%"></div></div>
+          </button>`;
+        })
         .join("");
     } else {
       $("list-pane-title").textContent = "Capture Timeline";
@@ -197,7 +509,7 @@
       list.innerHTML = hitches
         .map(
           (h) => `
-          <button class="list-item ${state.selectedKey === h.hitchId ? "selected" : ""}" data-kind="hitch" data-key="${escapeHtml(h.hitchId)}">
+          <button class="list-item ${state.selectedKey === h.hitchId ? "selected" : ""}" data-kind="hitch" data-key="${escapeHtml(h.hitchId)}" type="button">
             <div class="item-title">${escapeHtml(h.hitchId)} · ${escapeHtml(h.signature || "unparsed")}</div>
             <div class="item-meta">${h.trigger} · peak ${h.peakFrame?.totalMs ?? h.triggerFrameMs ?? "—"} ms · gpu ${h.peakFrame?.gpuMs ?? "—"} ms</div>
           </button>`,
@@ -211,45 +523,54 @@
         renderHitchList();
         if (btn.dataset.kind === "cluster") {
           const cluster = clusters.find((c) => c.signature === btn.dataset.key);
-          const firstHitch = hitches.find((h) => cluster?.sampleHitchIds?.includes(h.hitchId));
-          if (firstHitch) renderInspector(data.meta.sessionId, firstHitch);
+          const first = hitches.find((h) => cluster?.sampleHitchIds?.includes(h.hitchId));
+          if (first) renderInspector(data.meta.sessionId, first);
         } else {
           const hitch = hitches.find((h) => h.hitchId === btn.dataset.key);
           if (hitch) renderInspector(data.meta.sessionId, hitch);
         }
       });
     });
+
+    // Auto-select first item so the inspector isn't blank
+    if (!state.selectedKey && (clusters.length || hitches.length)) {
+      const firstBtn = list.querySelector(".list-item");
+      if (firstBtn) firstBtn.click();
+    }
   }
 
   function renderInspector(sessionId, hitch) {
     $("inspector-title").textContent = `${hitch.hitchId} — ${hitch.signature || "unparsed"}`;
     const peak = hitch.peakFrame;
-    const rows = (peak?.topScopes || [])
-      .map(
-        (s) => `
-        <tr>
-          <td class="mono">${escapeHtml(s.name)}</td>
-          <td class="mono">${s.inclusiveMs.toFixed(2)} ms</td>
-          <td class="mono">${s.selfMs !== null ? s.selfMs.toFixed(2) + " ms" : "—"}</td>
-        </tr>`,
-      )
+    const scopes = peak?.topScopes || [];
+    const maxScopeMs = Math.max(...scopes.map((s) => s.inclusiveMs), 1);
+
+    const scopeBars = scopes
+      .map((s) => {
+        const pct = Math.max(3, Math.round((s.inclusiveMs / maxScopeMs) * 100));
+        return `
+        <div class="scope-row">
+          <span class="mono" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+          <div class="scope-track"><div class="scope-fill" style="width:${pct}%"></div></div>
+          <span class="mono align-right">${s.inclusiveMs.toFixed(2)} ms</span>
+        </div>`;
+      })
       .join("");
 
     $("inspector-meta").innerHTML = `
-      <div class="status-pills">
-        <span class="pill">Total: ${peak?.totalMs ?? "—"} ms</span>
-        <span class="pill">GPU: ${peak?.gpuMs ?? "—"} ms</span>
-        <span class="pill">waitOnGpu: ${peak?.cpuWaitsForGpuMs ?? "—"} ms</span>
-        <span class="pill">Parser: ${escapeHtml(hitch.parserUsed)}</span>
+      <div class="metric-tiles">
+        <div class="metric-tile"><div class="label">Total Frame</div><div class="metric-tile-val">${peak?.totalMs ?? "—"} ms</div></div>
+        <div class="metric-tile"><div class="label">GPU Time</div><div class="metric-tile-val">${peak?.gpuMs ?? "—"} ms</div></div>
+        <div class="metric-tile"><div class="label">waitOnGpu</div><div class="metric-tile-val">${peak?.cpuWaitsForGpuMs ?? "—"} ms</div></div>
+        <div class="metric-tile"><div class="label">Parser</div><div class="metric-tile-val">${escapeHtml(hitch.parserUsed)}</div></div>
       </div>
       ${
-        rows
-          ? `<table class="data-table"><thead><tr><th>Top Scope</th><th>Inclusive</th><th>Self</th></tr></thead><tbody>${rows}</tbody></table>`
+        scopes.length
+          ? `<div class="scope-bars">${scopeBars}</div>`
           : `<div class="muted">No decoded CPU scopes for this capture.</div>`
       }
     `;
 
-    // Video clip
     const clipWrap = $("inspector-clip-wrap");
     if (hitch.clipPath) {
       $("inspector-video").src = `/api/sessions/${encodeURIComponent(sessionId)}/clip/${encodeURIComponent(hitch.hitchId)}`;
@@ -259,18 +580,18 @@
       $("inspector-video").removeAttribute("src");
     }
 
-    // Embedded official LibMP 1.1 interactive flame-graph viewer
     const viewerUrl = `/api/sessions/${encodeURIComponent(sessionId)}/capture/${encodeURIComponent(hitch.hitchId)}/viewer`;
     $("inspector-iframe").src = viewerUrl;
     $("inspector-viewer-wrap").classList.remove("hidden");
+    $("btn-expand-viewer").classList.remove("hidden");
     const link = $("viewer-open-link");
     link.href = viewerUrl;
     link.classList.remove("hidden");
   }
 
   function updateModeButtons() {
-    $("btn-mode-clusters").classList.toggle("active-mode", state.listMode === "clusters");
-    $("btn-mode-timeline").classList.toggle("active-mode", state.listMode === "timeline");
+    $("btn-mode-clusters").classList.toggle("active", state.listMode === "clusters");
+    $("btn-mode-timeline").classList.toggle("active", state.listMode === "timeline");
   }
 
   async function runDiff() {
@@ -287,6 +608,13 @@
     }
 
     const fmtDelta = (v, unit = "") => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}${unit}`);
+    const cls = (v, higherIsBetter) => {
+      if (v === null || v === 0) return "";
+      const good = higherIsBetter ? v > 0 : v < 0;
+      return good ? "delta-pos" : "delta-neg";
+    };
+
+    const comp = diff.comparability || {};
     const clusterRows = (diff.clusterChanges || [])
       .map(
         (c) => `
@@ -294,7 +622,7 @@
           <td class="mono">${escapeHtml(c.signature)}</td>
           <td class="mono">${c.baselineCount}</td>
           <td class="mono">${c.candidateCount}</td>
-          <td class="mono">${fmtDelta(c.deltaCount)}</td>
+          <td class="mono ${cls(c.deltaCount, false)}">${fmtDelta(c.deltaCount)}</td>
         </tr>`,
       )
       .join("");
@@ -302,18 +630,24 @@
     $("diff-result").innerHTML = `
       <div class="verdict-banner ${escapeHtml(diff.verdict)}">
         <span>VERDICT: ${escapeHtml(diff.verdict)}</span>
-        <span>${escapeHtml(diff.baselineId)} → ${escapeHtml(diff.candidateId)}</span>
+        <span class="small">${escapeHtml(diff.baselineId)} → ${escapeHtml(diff.candidateId)}</span>
+      </div>
+      <div class="status-pills" style="margin-bottom:10px;">
+        <span class="pill ${comp.sameDevice ? "pass" : "warn"}">${comp.sameDevice ? "✓" : "!"} Same Device</span>
+        <span class="pill ${comp.graphicsFlagMatch ? "pass" : "warn"}">${comp.graphicsFlagMatch ? "✓" : "!"} Graphics Match</span>
+        <span class="pill ${comp.autoGraphicsDetected ? "warn" : "pass"}">${comp.autoGraphicsDetected ? "!" : "✓"} Manual Graphics</span>
+        <span class="pill ${comp.thermalDriftExceeded ? "warn" : "pass"}">${comp.thermalDriftExceeded ? "!" : "✓"} Thermal Clean</span>
       </div>
       <ul>${(diff.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
       <table class="data-table">
         <thead><tr><th>Metric</th><th>Delta</th></tr></thead>
         <tbody>
-          <tr><td>Average FPS</td><td class="mono">${fmtDelta(diff.deltas.fpsAvg)}</td></tr>
-          <tr><td>1% Low FPS</td><td class="mono">${fmtDelta(diff.deltas.fpsLow1Pct)}</td></tr>
-          <tr><td>Average Frame ms</td><td class="mono">${fmtDelta(diff.deltas.frameMsAvg, " ms")}</td></tr>
-          <tr><td>Average GPU ms</td><td class="mono">${fmtDelta(diff.deltas.gpuMsAvg, " ms")}</td></tr>
-          <tr><td>Jank Count</td><td class="mono">${fmtDelta(diff.deltas.jankCount)}</td></tr>
-          <tr><td>Hitches Captured</td><td class="mono">${fmtDelta(diff.deltas.hitchCount)}</td></tr>
+          <tr><td>Average FPS</td><td class="mono ${cls(diff.deltas.fpsAvg, true)}">${fmtDelta(diff.deltas.fpsAvg)}</td></tr>
+          <tr><td>1% Low FPS</td><td class="mono ${cls(diff.deltas.fpsLow1Pct, true)}">${fmtDelta(diff.deltas.fpsLow1Pct)}</td></tr>
+          <tr><td>Average Frame ms</td><td class="mono ${cls(diff.deltas.frameMsAvg, false)}">${fmtDelta(diff.deltas.frameMsAvg, " ms")}</td></tr>
+          <tr><td>Average GPU ms</td><td class="mono ${cls(diff.deltas.gpuMsAvg, false)}">${fmtDelta(diff.deltas.gpuMsAvg, " ms")}</td></tr>
+          <tr><td>Jank Count</td><td class="mono ${cls(diff.deltas.jankCount, false)}">${fmtDelta(diff.deltas.jankCount)}</td></tr>
+          <tr><td>Hitches Captured</td><td class="mono ${cls(diff.deltas.hitchCount, false)}">${fmtDelta(diff.deltas.hitchCount)}</td></tr>
           <tr><td>End Battery Temp Diff</td><td class="mono">${fmtDelta(diff.deltas.endTempDiffC, "°C")}</td></tr>
         </tbody>
       </table>
@@ -324,6 +658,18 @@
           : ""
       }
     `;
+  }
+
+  function getRunConfig() {
+    return {
+      experience: $("cfg-exp").value || "unassigned",
+      place: $("cfg-place").value || "default",
+      graphics: $("cfg-graphics").value || undefined,
+      graphicsMode: $("cfg-mode").value || "manual",
+      hitchMs: Number.parseFloat($("cfg-hitch-ms").value) || 45,
+      frames: Number.parseInt($("cfg-frames").value, 10) || 60,
+      video: $("cfg-video").checked,
+    };
   }
 
   function connectWatchEvents() {
@@ -345,23 +691,28 @@
         $("kpi-framems").textContent = s.frameMsMax !== null ? `${s.frameMsMax.toFixed(1)} ms` : "—";
         state.framePoints.push(s.frameMsMax || s.frameMsAvg || 0);
         if (state.framePoints.length > 60) state.framePoints.shift();
+        $("chart-framems-readout").textContent = `Latest: ${(s.frameMsMax || 0).toFixed(1)} ms`;
         drawSparkline("chart-framems", state.framePoints, {
           min: 0,
           minTop: 60,
           guides: [16.7, 33.3],
           color: "var(--accent)",
+          fill: "var(--accent-fill)",
         });
       } else if (ev.type === "thermal") {
         const s = ev.sample;
         if (s.batteryTempC !== null) {
           $("kpi-temp").textContent = `${s.batteryTempC.toFixed(1)}°C`;
+          $("kpi-temp-sub").textContent = s.batteryTempC >= 42 ? "Throttling risk" : s.batteryTempC >= 38 ? "Warm" : "Cool";
           state.tempPoints.push(s.batteryTempC);
           if (state.tempPoints.length > 60) state.tempPoints.shift();
+          $("chart-temp-readout").textContent = `Latest: ${s.batteryTempC.toFixed(1)}°C`;
           drawSparkline("chart-temp", state.tempPoints, {
             min: 20,
             minTop: 48,
             guides: [38, 42],
             color: s.batteryTempC >= 38 ? "var(--status-warn)" : "var(--status-pass)",
+            fill: s.batteryTempC >= 38 ? "var(--status-warn-fill)" : "var(--accent-fill)",
           });
         }
       } else if (ev.type === "hitch_captured") {
@@ -379,57 +730,110 @@
         $("btn-watch-toggle").textContent = "Start Watch";
         $("watch-state-label").textContent = "Idle";
         appendLog(`Watch finished: ${ev.summary.sessionId}`, "pass");
-        void refreshSessions();
+        void refreshAll();
       }
     };
   }
 
-  // Event bindings
+  // Bindings
   initTheme();
-  $("btn-theme").addEventListener("click", () => {
-    state.theme = state.theme === "dark" ? "light" : "dark";
-    applyTheme();
-  });
-  document.querySelectorAll(".tab").forEach((btn) => {
+  $("btn-theme-light").addEventListener("click", () => { state.theme = "light"; applyTheme(); });
+  $("btn-theme-dark").addEventListener("click", () => { state.theme = "dark"; applyTheme(); });
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => setView(btn.dataset.view));
   });
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.close));
+  });
+
   $("btn-refresh").addEventListener("click", () => {
     void refreshDoctor();
-    void refreshSessions();
+    void refreshAll();
   });
+  $("btn-new-exp").addEventListener("click", () => { $("exp-name").value = ""; $("exp-universe").value = ""; openModal("modal-exp"); });
+  $("btn-sidebar-new-exp").addEventListener("click", () => { $("exp-name").value = ""; $("exp-universe").value = ""; openModal("modal-exp"); });
+  $("btn-clear-filter").addEventListener("click", () => {
+    state.filterExp = null;
+    state.filterPlace = null;
+    renderSidebarTree();
+    renderExperiencesView();
+    populateSessionSelectors();
+    updateBreadcrumb();
+  });
+
+  $("form-exp").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const res = await fetch("/api/experiences", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: $("exp-name").value.trim(),
+        universeId: $("exp-universe").value.trim() || null,
+      }),
+    });
+    if (res.ok) {
+      closeModal("modal-exp");
+      await refreshAll();
+    }
+  });
+
+  $("form-place").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const expSlug = $("place-exp-slug").value;
+    const res = await fetch(`/api/experiences/${encodeURIComponent(expSlug)}/places`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: $("place-name").value.trim(),
+        placeId: $("place-id").value.trim() || null,
+        defaults: {
+          graphics: $("place-graphics").value,
+          graphicsMode: "manual",
+          hitchMs: Number.parseFloat($("place-hitch-ms").value) || 45,
+          frames: Number.parseInt($("place-frames").value, 10) || 60,
+          video: true,
+        },
+      }),
+    });
+    if (res.ok) {
+      closeModal("modal-place");
+      await refreshAll();
+    }
+  });
+
+  $("cfg-exp").addEventListener("change", updateConfigPlaces);
+  $("cfg-place").addEventListener("change", updateConfigPlaces);
   $("session-select").addEventListener("change", (e) => {
     state.selectedKey = null;
     void loadSession(e.target.value);
   });
-  $("btn-mode-clusters").addEventListener("click", () => {
-    state.listMode = "clusters";
-    updateModeButtons();
-    renderHitchList();
-  });
-  $("btn-mode-timeline").addEventListener("click", () => {
-    state.listMode = "timeline";
-    updateModeButtons();
-    renderHitchList();
+  $("btn-mode-clusters").addEventListener("click", () => { state.listMode = "clusters"; updateModeButtons(); renderHitchList(); });
+  $("btn-mode-timeline").addEventListener("click", () => { state.listMode = "timeline"; updateModeButtons(); renderHitchList(); });
+  $("btn-expand-viewer").addEventListener("click", () => {
+    const expanded = $("inspector-viewer-wrap").classList.toggle("expanded");
+    $("btn-expand-viewer").textContent = expanded ? "Compact Height" : "Expand Height";
   });
   $("btn-reparse").addEventListener("click", async () => {
     const id = $("session-select").value;
     if (!id) return;
-    appendLog(`Re-parsing ${id} with LibMP…`);
     await fetch(`/api/sessions/${encodeURIComponent(id)}/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reparse: true }),
     });
+    state.selectedKey = null;
     await loadSession(id);
-    appendLog(`Re-parsed ${id} successfully.`, "pass");
   });
   $("btn-run-diff").addEventListener("click", () => void runDiff());
+
   $("btn-capture").addEventListener("click", async () => {
+    setView("live");
     appendLog("Requesting MicroProfiler capture…");
     const res = await fetch("/api/capture", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ frames: 60 }),
+      body: JSON.stringify(getRunConfig()),
     });
     const out = await res.json();
     if (!res.ok) {
@@ -437,25 +841,28 @@
       return;
     }
     appendLog(out.queuedInWatch ? `Bookmark queued in ${out.queuedInWatch}` : `Captured ${out.hitchId} -> ${out.sessionId}`, "pass");
-    if (!out.queuedInWatch) await refreshSessions();
+    if (!out.queuedInWatch) await refreshAll();
   });
+
   $("btn-watch-toggle").addEventListener("click", async () => {
+    setView("live");
     if (state.watching) {
       await fetch("/api/watch/stop", { method: "POST" });
     } else {
       const res = await fetch("/api/watch/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hitchMs: 45, frames: 60 }),
+        body: JSON.stringify(getRunConfig()),
       });
       const out = await res.json();
-      if (!res.ok) {
-        appendLog(`Could not start watch: ${out.error}`, "fail");
-      }
+      if (!res.ok) appendLog(`Could not start watch: ${out.error}`, "fail");
     }
   });
 
+  drawSparkline("chart-framems", [], { min: 0, minTop: 60, guides: [16.7, 33.3], color: "var(--accent)", fill: "var(--accent-fill)" });
+  drawSparkline("chart-temp", [], { min: 20, minTop: 48, guides: [38, 42], color: "var(--status-pass)", fill: "var(--accent-fill)" });
+
   connectWatchEvents();
   void refreshDoctor();
-  void refreshSessions();
+  void refreshAll();
 })();
