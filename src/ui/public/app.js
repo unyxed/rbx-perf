@@ -656,6 +656,19 @@
       }
     `;
 
+    $("inspector-meta").querySelectorAll(".scope-trigger").forEach((trigger) => {
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const wrap = trigger.closest(".scope-name-wrap");
+        if (!wrap) return;
+        const wasPinned = wrap.classList.contains("pinned");
+        document.querySelectorAll(".scope-name-wrap.pinned").forEach((el) => {
+          el.classList.remove("pinned");
+        });
+        if (!wasPinned) wrap.classList.add("pinned");
+      });
+    });
+
     const clipWrap = $("inspector-clip-wrap");
     if (hitch.clipPath) {
       $("inspector-video").src = `/api/sessions/${encodeURIComponent(sessionId)}/clip/${encodeURIComponent(hitch.hitchId)}`;
@@ -830,6 +843,20 @@
   });
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.close));
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.(".scope-name-wrap")) {
+      document.querySelectorAll(".scope-name-wrap.pinned").forEach((el) => {
+        el.classList.remove("pinned");
+      });
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      document.querySelectorAll(".scope-name-wrap.pinned").forEach((el) => {
+        el.classList.remove("pinned");
+      });
+    }
   });
 
   $("btn-refresh").addEventListener("click", () => {

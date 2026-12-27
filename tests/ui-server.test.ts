@@ -89,7 +89,10 @@ describe("UI server", () => {
 
     const cssRes = await fetch(`${baseUrl}/styles.css`);
     expect(cssRes.status).toBe(200);
-    expect(await cssRes.text()).toContain('data-theme="light"');
+    const cssText = await cssRes.text();
+    expect(cssText).toContain('data-theme="light"');
+    expect(cssText).toContain(".scope-popover::after");
+    expect(cssText).toContain(".scope-name-wrap.pinned");
 
     const vendorRes = await fetch(`${baseUrl}/vendor/libmp/1.1/libmp.js`);
     expect(vendorRes.status).toBe(200);
