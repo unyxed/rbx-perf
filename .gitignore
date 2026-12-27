@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Session artifacts (local captures, logs, synced video clips)
+sessions/
+*.html
+!fixtures/**/*.html
+*.mp4
+*.mkv
+
+# Environment & secrets
+.env
+.env.*
+*.key
+
+# OS junk
+.DS_Store
+Thumbs.db
