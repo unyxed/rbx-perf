@@ -10,6 +10,7 @@ build/
 sessions/
 *.html
 !fixtures/**/*.html
+!src/ui/public/*.html
 *.mp4
 *.mkv
 

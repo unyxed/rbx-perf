@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>rbx-perf — Mobile Profiling Workbench</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-dot" id="header-dot"></span>
+        <span>rbx-perf</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Primary views">
+        <button class="tab active" data-view="live" role="tab" aria-selected="true">Live Monitor</button>
+        <button class="tab" data-view="hitches" role="tab" aria-selected="false">Hitch Inbox</button>
+        <button class="tab" data-view="diff" role="tab" aria-selected="false">Session Diff</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <button id="btn-refresh" class="btn btn-secondary" type="button">Refresh</button>
+      <button id="btn-theme" class="btn btn-secondary" type="button" aria-label="Toggle light or dark theme">Light</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- VIEW 1: LIVE MONITOR -->
+    <section id="view-live" class="view active">
+      <div class="panel status-strip">
+        <div class="status-pills" id="doctor-pills">
+          <span class="pill">Checking device…</span>
+        </div>
+        <div class="strip-actions">
+          <button id="btn-capture" class="btn btn-secondary" type="button">Bookmark Capture</button>
+          <button id="btn-watch-toggle" class="btn btn-primary" type="button">Start Watch</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="panel kpi">
+          <span class="label">Live FPS</span>
+          <span class="kpi-value" id="kpi-fps">—</span>
+          <span class="kpi-sub" id="kpi-fps-sub">SurfaceFlinger</span>
+        </div>
+        <div class="panel kpi">
+          <span class="label">Frame Max</span>
+          <span class="kpi-value" id="kpi-framems">—</span>
+          <span class="kpi-sub">Target 16.7 / 33.3 ms</span>
+        </div>
+        <div class="panel kpi">
+          <span class="label">Battery Temp</span>
+          <span class="kpi-value" id="kpi-temp">—</span>
+          <span class="kpi-sub" id="kpi-temp-sub">Cool &lt;38°C</span>
+        </div>
+        <div class="panel kpi">
+          <span class="label">Hitches Captured</span>
+          <span class="kpi-value" id="kpi-hitches">0</span>
+          <span class="kpi-sub" id="kpi-suppressed">0 suppressed</span>
+        </div>
+      </div>
+
+      <div class="chart-grid">
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <span class="section-title">Frame Time (ms)</span>
+            <span class="muted">Dashed: 16.7 ms · 33.3 ms</span>
+          </div>
+          <svg id="chart-framems" class="sparkline" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <span class="section-title">Battery Temperature (°C)</span>
+            <span class="muted">Warn ≥38°C</span>
+          </div>
+          <svg id="chart-temp" class="sparkline" viewBox="0 0 600 160" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <span class="section-title">Live Event Log</span>
+          <span class="muted" id="watch-state-label">Idle</span>
+        </div>
+        <div id="event-log" class="event-log">
+          <div class="empty-state">No live events yet. Connect your Android phone and click Start Watch or Bookmark Capture.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: HITCH INBOX -->
+    <section id="view-hitches" class="view">
+      <div class="panel inbox-toolbar">
+        <div class="toolbar-group">
+          <label class="label" for="session-select">Session</label>
+          <select id="session-select" class="select"></select>
+        </div>
+        <div class="toolbar-group">
+          <button id="btn-mode-clusters" class="btn btn-secondary active-mode" type="button">Clusters</button>
+          <button id="btn-mode-timeline" class="btn btn-secondary" type="button">Timeline</button>
+          <button id="btn-reparse" class="btn btn-secondary" type="button">Re-parse LibMP</button>
+        </div>
+      </div>
+
+      <div class="split-layout">
+        <div class="panel list-pane">
+          <div class="panel-header">
+            <span class="section-title" id="list-pane-title">Hitch Clusters</span>
+            <span class="muted" id="list-pane-count">0 items</span>
+          </div>
+          <div id="hitch-list" class="hitch-list">
+            <div class="empty-state">Select a session to inspect hitches and captures.</div>
+          </div>
+        </div>
+
+        <div class="panel inspector-pane">
+          <div class="panel-header">
+            <span class="section-title" id="inspector-title">Hitch Inspector</span>
+            <a id="viewer-open-link" class="btn btn-secondary hidden" target="_blank" rel="noopener">Open Fullscreen</a>
+          </div>
+          <div id="inspector-meta" class="inspector-meta">
+            <div class="empty-state">Select a hitch or cluster from the left pane to inspect timings, video clip, and embedded LibMP flame graph.</div>
+          </div>
+          <div id="inspector-clip-wrap" class="clip-wrap hidden">
+            <video id="inspector-video" controls preload="metadata"></video>
+          </div>
+          <div id="inspector-viewer-wrap" class="viewer-wrap hidden">
+            <iframe id="inspector-iframe" title="Embedded LibMP 1.1 MicroProfiler Viewer"></iframe>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: SESSION DIFF -->
+    <section id="view-diff" class="view">
+      <div class="panel diff-controls">
+        <div class="toolbar-group">
+          <label class="label" for="diff-baseline">Baseline</label>
+          <select id="diff-baseline" class="select"></select>
+        </div>
+        <div class="toolbar-group">
+          <label class="label" for="diff-candidate">Candidate</label>
+          <select id="diff-candidate" class="select"></select>
+        </div>
+        <button id="btn-run-diff" class="btn btn-primary" type="button">Compare Sessions</button>
+      </div>
+
+      <div id="diff-result" class="panel">
+        <div class="empty-state">Choose two sessions and click Compare Sessions to evaluate deltas, noise floor, and thermal drift.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
