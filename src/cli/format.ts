@@ -1,6 +1,8 @@
 import type {
+  AnalysisReport,
   CaptureResult,
   CheckStatus,
+  DiffReport,
   DoctorReport,
   SessionListEntry,
   SessionSummary,
@@ -91,6 +93,55 @@ export function formatSessionSummary(summary: SessionSummary): string {
     lines.push("  Warnings:");
     for (const w of summary.warnings) {
       lines.push(`    - ${w}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatAnalysisReport(report: AnalysisReport): string {
+  const lines = [
+    `Analysis for ${report.sessionId}${report.reparsed ? " (reparsed)" : ""}`,
+    "",
+    formatSessionSummary(report.summary),
+  ];
+  if (report.topScopes.length > 0) {
+    lines.push("", "  Top CPU scopes (across captured peak frames):");
+    for (const s of report.topScopes) {
+      const self = s.avgSelfMs !== null ? `, self ${s.avgSelfMs} ms` : "";
+      lines.push(`    - ${s.name}: avg ${s.avgInclusiveMs} ms${self}, max ${s.maxInclusiveMs} ms (${s.occurrences}x)`);
+    }
+  }
+  if (report.findings.length > 0) {
+    lines.push("", "  Findings:");
+    for (const f of report.findings) {
+      lines.push(`    • ${f}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatDiffReport(report: DiffReport): string {
+  const fmt = (v: number | null, unit = "") => (v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}${unit}`);
+  const lines = [
+    `Diff: ${report.baselineId} -> ${report.candidateId}`,
+    `Verdict: ${report.verdict}`,
+    "",
+    "  Reasons:",
+    ...report.reasons.map((r) => `    • ${r}`),
+    "",
+    "  Deltas:",
+    `    avg FPS:       ${fmt(report.deltas.fpsAvg)}`,
+    `    1% low FPS:    ${fmt(report.deltas.fpsLow1Pct)}`,
+    `    avg frame ms:  ${fmt(report.deltas.frameMsAvg, " ms")}`,
+    `    avg GPU ms:    ${fmt(report.deltas.gpuMsAvg, " ms")}`,
+    `    jank count:    ${fmt(report.deltas.jankCount)}`,
+    `    hitch count:   ${fmt(report.deltas.hitchCount)}`,
+    `    temp diff:     start ${fmt(report.deltas.startTempDiffC, "°C")} / end ${fmt(report.deltas.endTempDiffC, "°C")}`,
+  ];
+  if (report.clusterChanges.length > 0) {
+    lines.push("", "  Cluster changes:");
+    for (const c of report.clusterChanges) {
+      lines.push(`    - ${c.signature}: ${c.baselineCount} -> ${c.candidateCount} (${fmt(c.deltaCount)})`);
     }
   }
   return lines.join("\n");

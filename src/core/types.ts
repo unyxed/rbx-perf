@@ -282,3 +282,59 @@ export interface CaptureResult {
   tags: string[];
   flags: Record<string, string>;
 }
+
+export interface AggregatedScope {
+  name: string;
+  occurrences: number;
+  avgInclusiveMs: number;
+  maxInclusiveMs: number;
+  avgSelfMs: number | null;
+}
+
+export interface AnalysisReport {
+  schemaVersion: string;
+  sessionId: string;
+  reparsed: boolean;
+  meta: SessionMeta;
+  summary: SessionSummary;
+  clusters: HitchCluster[];
+  topScopes: AggregatedScope[];
+  findings: string[];
+}
+
+export type DiffVerdict =
+  | "IMPROVED"
+  | "REGRESSED"
+  | "NO_CHANGE"
+  | "INCONCLUSIVE_THERMAL"
+  | "INCONCLUSIVE_MISMATCH";
+
+export interface DiffReport {
+  schemaVersion: string;
+  baselineId: string;
+  candidateId: string;
+  verdict: DiffVerdict;
+  reasons: string[];
+  deltas: {
+    fpsAvg: number | null;
+    fpsLow1Pct: number | null;
+    frameMsAvg: number | null;
+    gpuMsAvg: number | null;
+    jankCount: number;
+    hitchCount: number;
+    startTempDiffC: number | null;
+    endTempDiffC: number | null;
+  };
+  comparability: {
+    sameDevice: boolean;
+    graphicsFlagMatch: boolean;
+    autoGraphicsDetected: boolean;
+    thermalDriftExceeded: boolean;
+  };
+  clusterChanges: Array<{
+    signature: string;
+    baselineCount: number;
+    candidateCount: number;
+    deltaCount: number;
+  }>;
+}

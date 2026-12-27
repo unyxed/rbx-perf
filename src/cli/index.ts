@@ -2,17 +2,23 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { AndroidUsbAdapter } from "../adapters/android-usb/adapter.js";
+import { analyzeSession } from "../core/analyze-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
+import { diffSessions } from "../core/diff-engine.js";
 import { NodeCommandRunner } from "../core/process.js";
 import { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION } from "../core/types.js";
 import { startWatchSession } from "../core/watch-service.js";
+import { runMcpStdioServer } from "../mcp/server.js";
 import { ParserRegistry } from "../parsers/dump-parser.js";
 import { HtmlInspectorParser } from "../parsers/html-inspector-parser.js";
 import { LibMpParser } from "../parsers/libmp-parser.js";
 import { RbxMicroProfilerParser } from "../parsers/rbx-microprofiler-parser.js";
+import { createUiServer } from "../ui/server.js";
 import {
+  formatAnalysisReport,
   formatCaptureResult,
+  formatDiffReport,
   formatDoctorReport,
   formatSessionList,
   formatSessionSummary,
@@ -236,6 +242,77 @@ program
       }
     },
   );
+
+program
+  .command("analyze <session-id>")
+  .description("Analyze a stored session, cluster hitches, and summarize bottlenecks")
+  .option("--reparse", "Re-run the best available DumpParser on saved HTML captures", false)
+  .option("--top <n>", "Number of top CPU scopes to show", "10")
+  .action(async (sessionId: string, cmdOpts: { reparse: boolean; top: string }) => {
+    const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+    const { store, parserRegistry } = createRuntime(globalOpts.sessionsDir);
+    const report = await analyzeSession(store, parserRegistry, sessionId, {
+      reparse: cmdOpts.reparse,
+      top: Number.parseInt(cmdOpts.top, 10),
+    });
+    if (globalOpts.json) {
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatAnalysisReport(report) + "\n");
+    }
+  });
+
+program
+  .command("diff <baseline-id> <candidate-id>")
+  .description("Compare two sessions with noise-floor, graphics-flag, and thermal guards")
+  .option("--min-fps-delta <n>", "Minimum FPS change to count as real", "3")
+  .option("--min-pct-delta <n>", "Minimum percentage change for GPU ms", "5")
+  .option("--max-temp-delta <c>", "Maximum battery temperature delta in °C", "3")
+  .action(
+    async (
+      baselineId: string,
+      candidateId: string,
+      cmdOpts: { minFpsDelta: string; minPctDelta: string; maxTempDelta: string },
+    ) => {
+      const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+      const { store } = createRuntime(globalOpts.sessionsDir);
+      const report = await diffSessions(store, baselineId, candidateId, {
+        minFpsDelta: Number.parseFloat(cmdOpts.minFpsDelta),
+        minPctDelta: Number.parseFloat(cmdOpts.minPctDelta),
+        maxTempDelta: Number.parseFloat(cmdOpts.maxTempDelta),
+      });
+      if (globalOpts.json) {
+        process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+      } else {
+        process.stdout.write(formatDiffReport(report) + "\n");
+      }
+    },
+  );
+
+program
+  .command("ui")
+  .description("Start the thin local Light/Dark Web UI with embedded LibMP viewer")
+  .option("--port <n>", "Port to listen on", "4321")
+  .option("--host <addr>", "Host interface to bind", "127.0.0.1")
+  .action(async (cmdOpts: { port: string; host: string }) => {
+    const globalOpts = program.opts<{ sessionsDir: string }>();
+    const deps = createRuntime(globalOpts.sessionsDir);
+    const port = Number.parseInt(cmdOpts.port, 10);
+    const server = createUiServer(deps);
+    await new Promise<void>((resolveListen) => {
+      server.listen(port, cmdOpts.host, () => resolveListen());
+    });
+    process.stdout.write(`rbx-perf UI listening at http://${cmdOpts.host}:${port}\n`);
+  });
+
+program
+  .command("mcp")
+  .description("Start the MCP stdio server for AI agents")
+  .action(async () => {
+    const globalOpts = program.opts<{ sessionsDir: string }>();
+    const deps = createRuntime(globalOpts.sessionsDir);
+    await runMcpStdioServer(deps);
+  });
 
 program
   .command("sessions")

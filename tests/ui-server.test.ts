@@ -1,0 +1,109 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DeviceAdapter } from "../src/adapters/device-adapter.js";
+import { SessionStore } from "../src/core/session-store.js";
+import { SCHEMA_VERSION } from "../src/core/types.js";
+import { ParserRegistry } from "../src/parsers/dump-parser.js";
+import { HtmlInspectorParser } from "../src/parsers/html-inspector-parser.js";
+import { createUiServer, rewriteLibMpViewerHtml } from "../src/ui/server.js";
+
+const stubAdapter: DeviceAdapter = {
+  kind: "android-usb",
+  async listDevices() { return []; },
+  async runDoctorChecks() { return []; },
+  async connect() { throw new Error("stub"); },
+  async disconnect() {},
+  async sampleFrameStats() { return null; },
+  async sampleThermals() { return null; },
+  async fetchMicroProfilerDump() { throw new Error("stub"); },
+};
+
+describe("UI server", () => {
+  let tempDir: string;
+  let store: SessionStore;
+  let baseUrl: string;
+  let closeServer: () => Promise<void>;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "rbx-perf-ui-"));
+    store = new SessionStore(tempDir);
+    const server = createUiServer({
+      adapter: stubAdapter,
+      store,
+      parserRegistry: new ParserRegistry([new HtmlInspectorParser()]),
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+    closeServer = () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+  });
+
+  afterEach(async () => {
+    await closeServer();
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("rewrites Roblox CDN LibMP URLs to local vendor paths", () => {
+    const raw = `<!DOCTYPE html><html>
+      <script src="https://client-assets.roblox.com/scripts/libmp/1.1/libmp.js"></script>
+      <script src="https://client-assets.roblox.com/scripts/libmp/1.1/tools.js"></script>
+      <script src="https://client-assets.roblox.com/scripts/libmp/1.1/viewer.js"></script>
+    </html>`;
+    const rewritten = rewriteLibMpViewerHtml(raw);
+    expect(rewritten).not.toContain("client-assets.roblox.com");
+    expect(rewritten).toContain("/vendor/libmp/1.1/libmp.js");
+    expect(rewritten).toContain("/vendor/libmp/1.1/tools.js");
+    expect(rewritten).toContain("/vendor/libmp/1.1/viewer.js");
+  });
+
+  it("serves static UI, vendored LibMP JS, sessions API, and rewritten viewer HTML", async () => {
+    await store.createSession({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId: "s1",
+      startedAt: "2026-12-27T12:00:00.000Z",
+      endedAt: null,
+      adapter: "android-usb",
+      mode: "zero-code",
+      device: { id: "D1", manufacturer: "samsung", model: "SM-A336E", androidVersion: "16", ramMb: 7399, refreshRateHz: 90, soc: "s5e8825" },
+      frameSource: "surfaceflinger-latency",
+      videoEnabled: false,
+      estimatedVideoOffsetMs: null,
+      tags: ["lobby"],
+      flags: { graphics: "5" },
+      note: null,
+      config: { hitchMs: 45, relativeSpike: 2, cooldownMs: 4000, captureFrames: 60 },
+      parser: { name: "libmp", version: "1.1" },
+    });
+    await store.saveCaptureHtml(
+      "s1",
+      "hitch_0001",
+      `<!DOCTYPE html><html><script src="https://client-assets.roblox.com/scripts/libmp/1.1/viewer.js"></script></html>`,
+    );
+
+    const indexRes = await fetch(`${baseUrl}/`);
+    expect(indexRes.status).toBe(200);
+    expect(await indexRes.text()).toContain("rbx-perf");
+
+    const cssRes = await fetch(`${baseUrl}/styles.css`);
+    expect(cssRes.status).toBe(200);
+    expect(await cssRes.text()).toContain('data-theme="light"');
+
+    const vendorRes = await fetch(`${baseUrl}/vendor/libmp/1.1/libmp.js`);
+    expect(vendorRes.status).toBe(200);
+    expect((await vendorRes.text()).length).toBeGreaterThan(1000);
+
+    const sessionsRes = await fetch(`${baseUrl}/api/sessions`);
+    expect(sessionsRes.status).toBe(200);
+    const listJson = (await sessionsRes.json()) as { sessions: Array<{ sessionId: string }> };
+    expect(listJson.sessions[0]?.sessionId).toBe("s1");
+
+    const viewerRes = await fetch(`${baseUrl}/api/sessions/s1/capture/hitch_0001/viewer`);
+    expect(viewerRes.status).toBe(200);
+    const viewerHtml = await viewerRes.text();
+    expect(viewerHtml).toContain("/vendor/libmp/1.1/viewer.js");
+    expect(viewerHtml).not.toContain("client-assets.roblox.com");
+  });
+});
