@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { auditSession } from "../src/core/audit-service.js";
 import { BUILTIN_PRESETS, PresetStore } from "../src/core/presets.js";
-import { lookupScope } from "../src/core/scope-kb.js";
+import { listAllScopeDocUrls, lookupScope, ROBLOX_DOCS } from "../src/core/scope-kb.js";
 import { SessionStore } from "../src/core/session-store.js";
 import { SCHEMA_VERSION } from "../src/core/types.js";
 
@@ -66,6 +66,15 @@ describe("lookupScope", () => {
     const unknown = lookupScope("MyTotallyCustomScope");
     expect(unknown.matched).toBe(false);
     expect(unknown.category).toBe("Custom / Engine");
+    expect(unknown.docsUrl).toBe(ROBLOX_DOCS.tagTable);
+  });
+
+  it("uses only verified ROBLOX_DOCS URLs and never points to /tag-reference", () => {
+    const allowed = new Set<string>(Object.values(ROBLOX_DOCS));
+    for (const url of listAllScopeDocUrls()) {
+      expect(url).not.toContain("/tag-reference");
+      expect(allowed.has(url)).toBe(true);
+    }
   });
 });
 
