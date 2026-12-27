@@ -6,10 +6,17 @@ import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { NodeCommandRunner } from "../core/process.js";
 import { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION } from "../core/types.js";
+import { startWatchSession } from "../core/watch-service.js";
 import { ParserRegistry } from "../parsers/dump-parser.js";
 import { HtmlInspectorParser } from "../parsers/html-inspector-parser.js";
+import { LibMpParser } from "../parsers/libmp-parser.js";
 import { RbxMicroProfilerParser } from "../parsers/rbx-microprofiler-parser.js";
-import { formatCaptureResult, formatDoctorReport, formatSessionList } from "./format.js";
+import {
+  formatCaptureResult,
+  formatDoctorReport,
+  formatSessionList,
+  formatSessionSummary,
+} from "./format.js";
 
 function collectList(value: string, prev: string[]): string[] {
   const items = value
@@ -32,6 +39,7 @@ function collectFlags(value: string, prev: Record<string, string>): Record<strin
 function createRuntime(sessionsDir: string) {
   const runner = new NodeCommandRunner();
   const parserRegistry = new ParserRegistry([
+    new LibMpParser(),
     new RbxMicroProfilerParser(runner),
     new HtmlInspectorParser(),
   ]);
@@ -87,7 +95,7 @@ program
   .command("capture")
   .description("Take an immediate MicroProfiler snapshot and save it to a session")
   .option("--session <id>", "Append capture to an existing session")
-  .option("--frames <n>", "Number of frames to request from :1338", "120")
+  .option("--frames <n>", "Number of frames to request from :1338", "60")
   .option("--tag <label>", "Tag for the session (repeatable or comma-separated)", collectList, [])
   .option("--flag <key=val>", "Metadata flag (repeatable)", collectFlags, {})
   .option("--note <text>", "Optional note attached to a new session")
@@ -125,6 +133,106 @@ program
         process.stdout.write(JSON.stringify(result, null, 2) + "\n");
       } else {
         process.stdout.write(formatCaptureResult(result) + "\n");
+      }
+    },
+  );
+
+program
+  .command("watch")
+  .description("Live zero-code watch mode: stream FPS/thermals, auto-capture hitches, slice clips")
+  .option("--duration <seconds>", "Stop automatically after N seconds")
+  .option("--hitch-ms <ms>", "Absolute hitch threshold in ms", "45")
+  .option("--relative-spike <mult>", "Relative spike multiplier vs rolling median", "2.0")
+  .option("--cooldown-ms <ms>", "Minimum cooldown between auto-captures", "4000")
+  .option("--frames <n>", "Frames to request per MicroProfiler capture", "60")
+  .option("--max-captures <n>", "Safety cap on captures per session", "50")
+  .option("--tag <label>", "Tag for the session (repeatable or comma-separated)", collectList, [])
+  .option("--flag <key=val>", "Metadata flag (repeatable)", collectFlags, {})
+  .option("--note <text>", "Optional note attached to the session")
+  .option("--no-video", "Disable scrcpy/ffmpeg rolling video buffer")
+  .action(
+    async (cmdOpts: {
+      duration?: string;
+      hitchMs: string;
+      relativeSpike: string;
+      cooldownMs: string;
+      frames: string;
+      maxCaptures: string;
+      tag: string[];
+      flag: Record<string, string>;
+      note?: string;
+      video: boolean;
+    }) => {
+      const globalOpts = program.opts<{
+        json: boolean;
+        device?: string;
+        sessionsDir: string;
+        quiet: boolean;
+      }>();
+      const { adapter, store, parserRegistry } = createRuntime(globalOpts.sessionsDir);
+
+      const durationSec = cmdOpts.duration ? Number.parseFloat(cmdOpts.duration) : undefined;
+      const controller = startWatchSession(adapter, store, parserRegistry, {
+        deviceId: globalOpts.device,
+        durationSec,
+        hitchMs: Number.parseFloat(cmdOpts.hitchMs),
+        relativeSpike: Number.parseFloat(cmdOpts.relativeSpike),
+        cooldownMs: Number.parseInt(cmdOpts.cooldownMs, 10),
+        frames: Number.parseInt(cmdOpts.frames, 10),
+        maxCaptures: Number.parseInt(cmdOpts.maxCaptures, 10),
+        tags: cmdOpts.tag,
+        flags: cmdOpts.flag,
+        note: cmdOpts.note,
+        video: cmdOpts.video,
+        onEvent(event) {
+          if (globalOpts.quiet) return;
+          if (event.type === "started") {
+            process.stderr.write(
+              `Watching session ${event.sessionId} (video=${event.videoEnabled ? "on" : "off"}). Space=bookmark, q/Ctrl+C=stop.\n`,
+            );
+          } else if (event.type === "hitch_captured") {
+            process.stderr.write(
+              `  [CAPTURE] ${event.hitch.hitchId} (${event.reason}) sig=${event.hitch.signature ?? "unknown"}\n`,
+            );
+          } else if (event.type === "capture_error") {
+            process.stderr.write(`  [ERROR] ${event.message}\n`);
+          }
+        },
+      });
+
+      const onSigInt = () => controller.stop();
+      process.once("SIGINT", onSigInt);
+
+      const useHotkeys = !globalOpts.json && Boolean(process.stdin.isTTY);
+      const onKey = (chunk: Buffer) => {
+        const ch = chunk.toString("utf8");
+        if (ch === " ") {
+          void controller.triggerManualCapture("Space hotkey");
+        } else if (ch === "q" || ch === "Q" || ch === "\u0003") {
+          controller.stop();
+        }
+      };
+
+      if (useHotkeys) {
+        process.stdin.setRawMode?.(true);
+        process.stdin.resume();
+        process.stdin.on("data", onKey);
+      }
+
+      try {
+        const summary = await controller.done;
+        if (globalOpts.json) {
+          process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+        } else {
+          process.stdout.write("\n" + formatSessionSummary(summary) + "\n");
+        }
+      } finally {
+        process.removeListener("SIGINT", onSigInt);
+        if (useHotkeys) {
+          process.stdin.off("data", onKey);
+          process.stdin.setRawMode?.(false);
+          process.stdin.pause();
+        }
       }
     },
   );

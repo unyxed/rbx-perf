@@ -30,4 +30,13 @@ export interface DeviceAdapter {
   sampleThermals(): Promise<ThermalSample | null>;
 
   fetchMicroProfilerDump(frameCount: number, timeoutMs?: number): Promise<DumpPayload>;
+
+  startVideoBuffer?(): Promise<boolean>;
+  sliceVideoClip?(
+    eventTimeEpochMs: number,
+    preMs: number,
+    postMs: number,
+    outPath: string,
+  ): Promise<boolean>;
+  stopVideoBuffer?(): Promise<void>;
 }

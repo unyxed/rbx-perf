@@ -15,6 +15,13 @@ import {
   parseRefreshRateHz,
 } from "./adb.js";
 import { getInstallHint, type HostPlatform } from "./install-hints.js";
+import {
+  buildSurfaceFlingerLatencyShellCommand,
+  findRobloxBlastLayer,
+  parseSurfaceFlingerLatency,
+  toFrameSample,
+} from "./surfaceflinger.js";
+import { ScrcpyVideoBuffer } from "./video-buffer.js";
 
 const DEFAULT_MICROPROFILER_PORT = 1338;
 const ROBLOX_PACKAGE = "com.roblox.client";
@@ -38,6 +45,9 @@ export class AndroidUsbAdapter implements DeviceAdapter {
   private readonly parserRegistry?: ParserRegistry;
   private activeDeviceId: string | null = null;
   private sessionStartMs = Date.now();
+  private cachedBlastLayer: string | null = null;
+  private lastSeenPresentNs = 0n;
+  private readonly videoBuffer: ScrcpyVideoBuffer;
 
   constructor(options: AndroidUsbAdapterOptions) {
     this.runner = options.runner;
@@ -46,6 +56,7 @@ export class AndroidUsbAdapter implements DeviceAdapter {
     this.port = options.microProfilerPort ?? DEFAULT_MICROPROFILER_PORT;
     this.fetchFn = options.fetchImpl ?? fetch;
     this.parserRegistry = options.parserRegistry;
+    this.videoBuffer = new ScrcpyVideoBuffer(options.runner);
   }
 
   private async readDeviceInfo(serial: string, state: DeviceInfo["state"]): Promise<DeviceInfo> {
@@ -408,16 +419,77 @@ export class AndroidUsbAdapter implements DeviceAdapter {
 
     this.activeDeviceId = chosen.id;
     this.sessionStartMs = Date.now();
+    this.cachedBlastLayer = null;
+    this.lastSeenPresentNs = 0n;
     return chosen;
   }
 
   async disconnect(): Promise<void> {
+    await this.stopVideoBuffer();
     this.activeDeviceId = null;
+    this.cachedBlastLayer = null;
+    this.lastSeenPresentNs = 0n;
+  }
+
+  private async discoverBlastLayer(serial: string): Promise<string | null> {
+    const res = await this.adb.shell(serial, ["dumpsys", "SurfaceFlinger", "--list"], 4000);
+    if (res.exitCode !== 0) return null;
+    return findRobloxBlastLayer(res.stdout);
   }
 
   async sampleFrameStats(): Promise<FrameSample | null> {
-    // Phase 2 implements external SurfaceFlinger / gfxinfo polling.
-    return null;
+    if (!this.activeDeviceId) return null;
+
+    if (!this.cachedBlastLayer) {
+      this.cachedBlastLayer = await this.discoverBlastLayer(this.activeDeviceId);
+      if (!this.cachedBlastLayer) return null;
+    }
+
+    const cmd = buildSurfaceFlingerLatencyShellCommand(this.cachedBlastLayer);
+    const res = await this.adb.shell(this.activeDeviceId, [cmd], 4000);
+    if (res.exitCode !== 0 || res.stdout.trim().length === 0) {
+      // Layer ID may have changed (e.g., Roblox restarted); re-discover once.
+      this.cachedBlastLayer = await this.discoverBlastLayer(this.activeDeviceId);
+      if (!this.cachedBlastLayer) return null;
+      const retry = await this.adb.shell(
+        this.activeDeviceId,
+        [buildSurfaceFlingerLatencyShellCommand(this.cachedBlastLayer)],
+        4000,
+      );
+      if (retry.exitCode !== 0) return null;
+      const parsedRetry = parseSurfaceFlingerLatency(retry.stdout, this.lastSeenPresentNs);
+      if (parsedRetry.newestPresentNs !== null) {
+        this.lastSeenPresentNs = parsedRetry.newestPresentNs;
+      }
+      if (parsedRetry.frameDtsMs.length === 0) return null;
+      return toFrameSample(Math.max(0, Date.now() - this.sessionStartMs), parsedRetry);
+    }
+
+    const parsed = parseSurfaceFlingerLatency(res.stdout, this.lastSeenPresentNs);
+    if (parsed.newestPresentNs !== null) {
+      this.lastSeenPresentNs = parsed.newestPresentNs;
+    }
+    if (parsed.frameDtsMs.length === 0) return null;
+    return toFrameSample(Math.max(0, Date.now() - this.sessionStartMs), parsed);
+  }
+
+  async startVideoBuffer(): Promise<boolean> {
+    if (!this.activeDeviceId) return false;
+    await this.videoBuffer.start(this.activeDeviceId);
+    return this.videoBuffer.isActive();
+  }
+
+  async sliceVideoClip(
+    eventTimeEpochMs: number,
+    preMs: number,
+    postMs: number,
+    outPath: string,
+  ): Promise<boolean> {
+    return this.videoBuffer.sliceClip(eventTimeEpochMs, preMs, postMs, outPath);
+  }
+
+  async stopVideoBuffer(): Promise<void> {
+    await this.videoBuffer.stop();
   }
 
   async sampleThermals(): Promise<ThermalSample | null> {

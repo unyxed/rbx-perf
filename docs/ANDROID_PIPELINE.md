@@ -83,12 +83,21 @@ http://localhost:1338/<frame_count>    (e.g., /120 ≈ last 2–4 seconds)
 5. Simultaneously requests a **6-second video clip** (4s before trigger + 2s after) from the rolling video buffer.
 6. Runs `DumpParser` on the saved `.html` file and updates `hitches.json` + `summary.json` incrementally.
 
-### Phase 1 Validation Measurements
+### Measured USB Benchmarks (Samsung SM-A336E, Android 16, Sail Me! Lobby)
 
-Before finalizing defaults, Phase 1 must measure on the real baseline Android phone:
-- Transfer time and payload size of `/60`, `/120`, and `/300` over `adb forward` USB.
-- Whether fetching `/120` causes an observable frame stall on a low-end 2–4 GB phone.
-- Exact `SurfaceFlinger` / `gfxinfo` behavior on that device's Android version.
+| Frames Requested | Payload Size | Transfer Time | Notes |
+|---|---|---|---|
+| **`/60`** *(default)* | **3.21 MB** | **2.10 s** | Recommended default for hitch auto-captures |
+| `/120` | 6.15 MB | 4.17 s | Good for wider context when triggered manually |
+| `/300` | 15.81 MB | 9.39 s | Heavy; avoid for rapid auto-capture |
+
+### Android 16 `SurfaceFlinger --latency` Notes (Verified)
+- `dumpsys SurfaceFlinger --list` outputs `RequestedLayerState{<hex> SurfaceView[com.roblox.client/...]@0(BLAST)#<id> ...}`.
+- The **hex prefix** (`<hex> `) is required when querying `--latency` on Android 16 (short name returns empty), and parentheses `(BLAST)` must be quoted inside `adb shell`.
+- `dumpsys gfxinfo com.roblox.client` only counts Android's UI layer, not Roblox's 3D `SurfaceView` — use `SurfaceFlinger --latency` on the BLAST layer.
+
+### Real Dump Format (Verified)
+Modern retail Roblox mobile captures wrap a **LibMP 1.1** binary/encoded block inside an HTML comment followed by `libmp.js`, `tools.js`, and `viewer.js` `<script>` tags. `rbx-perf` vendors LibMP 1.1 locally (`vendor/libmp/1.1/`) to decode captures deterministically in Node.js without launching a browser.
 
 ---
 

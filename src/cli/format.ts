@@ -1,4 +1,10 @@
-import type { CaptureResult, CheckStatus, DoctorReport, SessionListEntry } from "../core/types.js";
+import type {
+  CaptureResult,
+  CheckStatus,
+  DoctorReport,
+  SessionListEntry,
+  SessionSummary,
+} from "../core/types.js";
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
   pass: "PASS",
@@ -63,5 +69,29 @@ export function formatSessionList(sessions: SessionListEntry[]): string {
     const hitches = s.hitchesCaptured ?? 0;
     return `${s.sessionId}  ${device}  hitches=${hitches}${tags}`;
   });
+  return lines.join("\n");
+}
+
+export function formatSessionSummary(summary: SessionSummary): string {
+  const lines = [
+    `Session ${summary.sessionId} (${summary.durationSec}s)`,
+    `  FPS: avg=${summary.fps.avg ?? "n/a"} · p50=${summary.fps.p50 ?? "n/a"} · p10=${summary.fps.p10 ?? "n/a"} · 1% low=${summary.fps.low1Pct ?? "n/a"}`,
+    `  Frame ms: avg=${summary.frameMs.avg ?? "n/a"} · p90=${summary.frameMs.p90 ?? "n/a"} · max=${summary.frameMs.max ?? "n/a"}`,
+    `  Jank: ${summary.jank.jankCount} (${summary.jank.bigJankCount} big) · Hitches captured: ${summary.jank.hitchesCaptured} (${summary.jank.hitchesSuppressedCooldown} suppressed)`,
+    `  Profiler: GPU avg=${summary.profilerTotals.avgGpuMs ?? "n/a"} ms · waitOnGpu=${summary.profilerTotals.avgCpuWaitsForGpuMs ?? "n/a"} ms · likely=${summary.profilerTotals.likelyBound}`,
+    `  Thermal: ${summary.thermal.startTempC ?? "n/a"}°C -> ${summary.thermal.endTempC ?? "n/a"}°C (delta=${summary.thermal.deltaTempC ?? "n/a"}°C)${summary.thermal.throttlingSuspected ? " [THROTTLING SUSPECTED]" : ""}`,
+  ];
+  if (summary.topClusters.length > 0) {
+    lines.push("  Top hitch clusters:");
+    for (const c of summary.topClusters) {
+      lines.push(`    - ${c.signature}: ${c.count}x (avg ${c.avgMs} ms, max ${c.maxMs} ms)`);
+    }
+  }
+  if (summary.warnings.length > 0) {
+    lines.push("  Warnings:");
+    for (const w of summary.warnings) {
+      lines.push(`    - ${w}`);
+    }
+  }
   return lines.join("\n");
 }

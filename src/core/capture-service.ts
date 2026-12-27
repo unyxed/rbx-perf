@@ -51,7 +51,7 @@ export async function captureOnce(
   parserRegistry: ParserRegistry,
   options: CaptureOnceOptions = {},
 ): Promise<CaptureResult> {
-  const frames = options.frames ?? 120;
+  const frames = options.frames ?? 60;
   const tags = options.tags ?? [];
   const flags = options.flags ?? {};
 
