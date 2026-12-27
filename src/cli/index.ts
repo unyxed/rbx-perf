@@ -2,7 +2,11 @@
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { AndroidUsbAdapter } from "../adapters/android-usb/adapter.js";
+import type { DeviceAdapter } from "../adapters/device-adapter.js";
+import { IosAdapter } from "../adapters/ios/adapter.js";
+import { LocalPcAdapter } from "../adapters/local-pc/adapter.js";
 import { analyzeSession } from "../core/analyze-service.js";
+import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
 import { NodeCommandRunner } from "../core/process.js";
@@ -17,6 +21,7 @@ import { RbxMicroProfilerParser } from "../parsers/rbx-microprofiler-parser.js";
 import { createUiServer } from "../ui/server.js";
 import {
   formatAnalysisReport,
+  formatBenchReport,
   formatCaptureResult,
   formatDiffReport,
   formatDoctorReport,
@@ -42,14 +47,21 @@ function collectFlags(value: string, prev: Record<string, string>): Record<strin
   return { ...prev, [key]: val };
 }
 
-function createRuntime(sessionsDir: string) {
+function createRuntime(sessionsDir: string, adapterKind = "android-usb", host = "127.0.0.1") {
   const runner = new NodeCommandRunner();
   const parserRegistry = new ParserRegistry([
     new LibMpParser(),
     new RbxMicroProfilerParser(runner),
     new HtmlInspectorParser(),
   ]);
-  const adapter = new AndroidUsbAdapter({ runner, parserRegistry });
+  let adapter: DeviceAdapter;
+  if (adapterKind === "ios") {
+    adapter = new IosAdapter({ runner, host });
+  } else if (adapterKind === "local-pc") {
+    adapter = new LocalPcAdapter({ host });
+  } else {
+    adapter = new AndroidUsbAdapter({ runner, parserRegistry });
+  }
   const store = new SessionStore(resolve(sessionsDir));
   return { adapter, store, parserRegistry };
 }
@@ -61,6 +73,8 @@ program
   .description("Mobile-first Roblox performance profiling workbench")
   .version("0.1.0")
   .option("--json", "Emit machine-readable JSON on stdout", false)
+  .option("--adapter <kind>", "Device adapter: android-usb | ios | local-pc", "android-usb")
+  .option("--host <addr>", "Target host IP for ios/local-pc adapters", "127.0.0.1")
   .option("--device <id>", "Target device serial/identifier")
   .option("--sessions-dir <path>", "Override session storage directory", "./sessions")
   .option("--quiet", "Suppress non-essential stderr logs", false);
@@ -73,11 +87,13 @@ program
   .action(async (cmdOpts: { fix: boolean; video: boolean }) => {
     const globalOpts = program.opts<{
       json: boolean;
+      adapter: string;
+      host: string;
       device?: string;
       sessionsDir: string;
       quiet: boolean;
     }>();
-    const { adapter } = createRuntime(globalOpts.sessionsDir);
+    const { adapter } = createRuntime(globalOpts.sessionsDir, globalOpts.adapter, globalOpts.host);
 
     const checks = await adapter.runDoctorChecks({
       deviceId: globalOpts.device,
@@ -297,6 +313,105 @@ program
         process.stdout.write(JSON.stringify(report, null, 2) + "\n");
       } else {
         process.stdout.write(formatDiffReport(report) + "\n");
+      }
+    },
+  );
+
+program
+  .command("bench")
+  .description("Run a 3-window baseline sandwich benchmark (baseline -> test -> baseline)")
+  .option("--window-sec <n>", "Seconds per window", "10")
+  .option("--label <text>", "Benchmark label", "bench")
+  .option("--min-fps-delta <n>", "Minimum FPS delta above noise floor", "3")
+  .option("--max-temp-delta <c>", "Maximum battery temperature delta in °C", "3")
+  .action(
+    async (cmdOpts: {
+      windowSec: string;
+      label: string;
+      minFpsDelta: string;
+      maxTempDelta: string;
+    }) => {
+      const globalOpts = program.opts<{
+        json: boolean;
+        adapter: string;
+        host: string;
+        device?: string;
+        sessionsDir: string;
+        quiet: boolean;
+      }>();
+      const { adapter } = createRuntime(globalOpts.sessionsDir, globalOpts.adapter, globalOpts.host);
+      await adapter.connect({ deviceId: globalOpts.device, fix: true });
+      try {
+        const report = await runBenchmarkSandwich(adapter, {
+          label: cmdOpts.label,
+          windowSec: Number.parseFloat(cmdOpts.windowSec),
+          minFpsDelta: Number.parseFloat(cmdOpts.minFpsDelta),
+          maxTempDelta: Number.parseFloat(cmdOpts.maxTempDelta),
+          onPhase(phase) {
+            if (!globalOpts.quiet && !globalOpts.json) {
+              process.stderr.write(`[bench] Running window: ${phase}...\n`);
+            }
+          },
+        });
+        if (globalOpts.json) {
+          process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+        } else {
+          process.stdout.write(formatBenchReport(report) + "\n");
+        }
+      } finally {
+        await adapter.disconnect();
+      }
+    },
+  );
+
+program
+  .command("toggle [name] [value]")
+  .description("List or flip LAB PerfAgent toggles via a running rbxperf ui bridge")
+  .option("--list", "List registered toggles", false)
+  .option("--ui-url <url>", "Running rbxperf ui base URL", "http://127.0.0.1:4321")
+  .action(
+    async (
+      name: string | undefined,
+      rawValue: string | undefined,
+      cmdOpts: { list: boolean; uiUrl: string },
+    ) => {
+      const globalOpts = program.opts<{ json: boolean }>();
+      const base = cmdOpts.uiUrl.replace(/\/+$/, "");
+
+      if (cmdOpts.list || !name) {
+        const res = await fetch(`${base}/api/bridge/status`);
+        const status = await res.json();
+        if (globalOpts.json) {
+          process.stdout.write(JSON.stringify(status, null, 2) + "\n");
+        } else if (!status.connected) {
+          process.stderr.write("No LAB PerfAgent client connected.\n");
+          process.exitCode = 1;
+        } else {
+          for (const [k, v] of Object.entries(status.toggles ?? {})) {
+            process.stdout.write(`${k} = ${JSON.stringify(v)}\n`);
+          }
+        }
+        return;
+      }
+
+      let value: boolean | string | number = rawValue ?? "on";
+      if (value === "on" || value === "true") value = true;
+      else if (value === "off" || value === "false") value = false;
+      else if (/^-?\d+(\.\d+)?$/.test(value)) value = Number(value);
+
+      const res = await fetch(`${base}/api/bridge/toggle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, value }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        throw new Error(out.error || `Toggle failed (HTTP ${res.status})`);
+      }
+      if (globalOpts.json) {
+        process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+      } else {
+        process.stdout.write(`Toggled ${name} -> ${JSON.stringify(value)}\n`);
       }
     },
   );

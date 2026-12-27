@@ -385,3 +385,64 @@ export interface DiffReport {
     deltaCount: number;
   }>;
 }
+
+export interface BenchWindowResult {
+  label: "baselineStart" | "test" | "baselineEnd";
+  durationSec: number;
+  sampleCount: number;
+  fpsAvg: number | null;
+  fpsLow1Pct: number | null;
+  frameMsAvg: number | null;
+  frameMsMax: number | null;
+  startTempC: number | null;
+  endTempC: number | null;
+}
+
+export interface BenchReport {
+  schemaVersion: string;
+  label: string;
+  windowSec: number;
+  verdict: "IMPROVED" | "REGRESSED" | "NO_CHANGE" | "INCONCLUSIVE_THERMAL";
+  reasons: string[];
+  noiseFloorFps: number | null;
+  baselineDriftPct: number | null;
+  testGainFps: number | null;
+  windows: {
+    baselineStart: BenchWindowResult;
+    test: BenchWindowResult;
+    baselineEnd: BenchWindowResult;
+  };
+}
+
+export interface BridgeCommand {
+  id: string;
+  type: "toggle";
+  name: string;
+  value: boolean | string | number;
+}
+
+export interface BridgeClientStats {
+  renderCpuMs?: number | null;
+  renderGpuMs?: number | null;
+  memoryMb?: number | null;
+  dataReceiveKbps?: number | null;
+  graphicsQuality?: number | null;
+  phase?: string | null;
+}
+
+export interface BridgeHeartbeatPayload {
+  clientId?: string;
+  placeId?: string | number | null;
+  toggles?: Record<string, boolean | string | number>;
+  stats?: BridgeClientStats;
+  acks?: Array<{ id: string; ok: boolean; error?: string }>;
+}
+
+export interface BridgeStatus {
+  connected: boolean;
+  lastHeartbeatAt: string | null;
+  clientId: string | null;
+  placeId: string | null;
+  toggles: Record<string, boolean | string | number>;
+  stats: BridgeClientStats | null;
+}

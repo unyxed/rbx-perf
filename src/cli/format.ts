@@ -1,5 +1,6 @@
 import type {
   AnalysisReport,
+  BenchReport,
   CaptureResult,
   CheckStatus,
   DiffReport,
@@ -145,4 +146,20 @@ export function formatDiffReport(report: DiffReport): string {
     }
   }
   return lines.join("\n");
+}
+
+export function formatBenchReport(report: BenchReport): string {
+  const w = (win: BenchReport["windows"]["test"]) =>
+    `${win.label.padEnd(13)} fpsAvg=${win.fpsAvg ?? "n/a"} · 1%low=${win.fpsLow1Pct ?? "n/a"} · temp=${win.startTempC ?? "n/a"}→${win.endTempC ?? "n/a"}°C`;
+  return [
+    `Benchmark: ${report.label} (${report.windowSec}s × 3 windows)`,
+    `Verdict: ${report.verdict}`,
+    `  noiseFloor=${report.noiseFloorFps ?? "n/a"} FPS · baselineDrift=${report.baselineDriftPct ?? "n/a"}% · testGain=${report.testGainFps ?? "n/a"} FPS`,
+    "",
+    `  ${w(report.windows.baselineStart)}`,
+    `  ${w(report.windows.test)}`,
+    `  ${w(report.windows.baselineEnd)}`,
+    "",
+    ...report.reasons.map((r) => `  • ${r}`),
+  ].join("\n");
 }

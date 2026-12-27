@@ -4,11 +4,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DeviceAdapter } from "../adapters/device-adapter.js";
+import { BridgeState } from "../bridge/bridge-server.js";
 import { analyzeSession } from "../core/analyze-service.js";
+import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
 import type { SessionStore } from "../core/session-store.js";
-import { SCHEMA_VERSION } from "../core/types.js";
+import { SCHEMA_VERSION, type BridgeHeartbeatPayload } from "../core/types.js";
 import { startWatchSession, type WatchController, type WatchEvent } from "../core/watch-service.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
 
@@ -16,6 +18,7 @@ export interface UiDeps {
   adapter: DeviceAdapter;
   store: SessionStore;
   parserRegistry: ParserRegistry;
+  bridge?: BridgeState;
 }
 
 const MIME: Record<string, string> = {
@@ -83,6 +86,7 @@ export function rewriteLibMpViewerHtml(rawHtml: string): string {
 export function createUiServer(deps: UiDeps): Server {
   const publicDir = resolveAssetDir("public");
   const vendorDir = resolveAssetDir("vendor/libmp/1.1");
+  const bridge = deps.bridge ?? new BridgeState();
 
   let activeWatch: { controller: WatchController; sessionId: string } | null = null;
   const sseClients = new Set<ServerResponse>();
@@ -365,6 +369,61 @@ export function createUiServer(deps: UiDeps): Server {
           note: typeof body.note === "string" ? body.note : undefined,
         });
         sendJson(res, 200, result);
+        return;
+      }
+
+      // API: PerfAgent LAB bridge
+      if (method === "POST" && pathname === "/api/bridge/heartbeat") {
+        const body = (await readBodyJson(req)) as BridgeHeartbeatPayload;
+        sendJson(res, 200, bridge.handleHeartbeat(body));
+        return;
+      }
+      if (method === "GET" && pathname === "/api/bridge/status") {
+        sendJson(res, 200, bridge.getStatus());
+        return;
+      }
+      if (method === "POST" && pathname === "/api/bridge/toggle") {
+        const body = await readBodyJson(req);
+        const name = typeof body.name === "string" ? body.name : "";
+        if (!name) {
+          sendJson(res, 400, { error: "Field 'name' is required." });
+          return;
+        }
+        const value = body.value as boolean | string | number;
+        const result = await bridge.setToggle(name, value);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      // API: Guided 3-window benchmark sandwich
+      if (method === "POST" && pathname === "/api/bench") {
+        const body = await readBodyJson(req);
+        const windowSec = typeof body.windowSec === "number" ? body.windowSec : 10;
+        const toggleName = typeof body.toggleName === "string" && body.toggleName ? body.toggleName : null;
+        const toggleValue = body.toggleValue as boolean | string | number | undefined;
+        let previousValue: boolean | string | number | undefined;
+
+        await deps.adapter.connect({ fix: true });
+        try {
+          const report = await runBenchmarkSandwich(deps.adapter, {
+            label: typeof body.label === "string" ? body.label : toggleName ? `toggle:${toggleName}` : "bench",
+            windowSec,
+            onBeforeTest: async () => {
+              if (toggleName && bridge.isConnected() && toggleValue !== undefined) {
+                previousValue = bridge.getStatus().toggles[toggleName];
+                await bridge.setToggle(toggleName, toggleValue);
+              }
+            },
+            onAfterTest: async () => {
+              if (toggleName && bridge.isConnected() && previousValue !== undefined) {
+                await bridge.setToggle(toggleName, previousValue);
+              }
+            },
+          });
+          sendJson(res, 200, report);
+        } finally {
+          await deps.adapter.disconnect();
+        }
         return;
       }
 

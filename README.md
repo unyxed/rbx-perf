@@ -89,8 +89,8 @@ Add `rbx-perf` as an MCP stdio server so agents can call `perf_doctor`, `perf_wa
 
 ## Status & Roadmap
 
-- **Phases 0–3 (Complete):** Architecture, Android USB `doctor`/`capture`/`watch`, vendored LibMP 1.1 decoder, Android 16 `SurfaceFlinger --latency` poller, hitch engine, `scrcpy` rolling video buffer, `analyze`/`diff`, MCP server, and Light/Dark Web UI with embedded LibMP viewer.
-- **Next:** UI/UX polish, `rbxperf bench` guided runner, **Phase 4** optional LAB-only `PerfAgent` bridge (PC→mobile remote A/B toggles & automated benchmarks), and **Phase 5** iOS / optional PC adapters.
+- **Phases 0–5 (Implemented):** Architecture, Android USB `doctor`/`capture`/`watch`/`bench`, Experience→Place→Session hierarchy, vendored LibMP 1.1 decoder, Android 16 `SurfaceFlinger --latency` poller, hitch engine, `scrcpy` MKV video slicing, `analyze`/`diff`, 11-tool MCP server, Light/Dark Web UI with embedded LibMP viewer, optional LAB-only `PerfAgent` bridge (`toggle` + A/B Workbench), and `IosAdapter` / `LocalPcAdapter`.
+- **Remaining:** Live verification on real iOS hardware, macOS/Windows hosts, and LAB `PerfAgent` tunnel testing.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for details.
 

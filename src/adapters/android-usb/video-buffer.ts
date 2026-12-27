@@ -1,17 +1,61 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandRunner } from "../../core/types.js";
 
-const SEGMENT_SECONDS = 2;
-const RETENTION_MS = 32_000;
+/**
+ * Pure helper for building cross-platform scrcpy recording arguments.
+ * Records directly to a real MKV file path instead of `--record=-` (which
+ * scrcpy 5.x treats as a literal filename rather than stdout).
+ */
+export function buildScrcpyArgs(serial: string, recordPath: string): string[] {
+  return [
+    "--serial",
+    serial,
+    "--no-playback",
+    "--no-audio",
+    "--max-fps=60",
+    "--record-format=mkv",
+    `--record=${recordPath}`,
+  ];
+}
+
+/**
+ * Pure helper for building stream-copy ffmpeg slice arguments.
+ */
+export function buildFfmpegSliceArgs(
+  inputPath: string,
+  offsetSec: number,
+  durationSec: number,
+  outPath: string,
+): string[] {
+  const safeOffset = Math.max(0, Number(offsetSec.toFixed(2)));
+  const safeDuration = Math.max(0.5, Number(durationSec.toFixed(2)));
+  return [
+    "-y",
+    "-loglevel",
+    "error",
+    "-ss",
+    String(safeOffset),
+    "-t",
+    String(safeDuration),
+    "-i",
+    inputPath,
+    "-c",
+    "copy",
+    "-movflags",
+    "+faststart",
+    outPath,
+  ];
+}
 
 export class ScrcpyVideoBuffer {
   private tempDir: string | null = null;
+  private recordPath: string | null = null;
   private scrcpyProc: ChildProcess | null = null;
-  private ffmpegProc: ChildProcess | null = null;
-  private pruneTimer: NodeJS.Timeout | null = null;
+  private startEpochMs = 0;
   private active = false;
 
   constructor(private readonly runner: CommandRunner) {}
@@ -24,78 +68,22 @@ export class ScrcpyVideoBuffer {
     if (this.active) return;
 
     this.tempDir = await mkdtemp(join(tmpdir(), "rbx-perf-video-"));
-    const segmentPattern = join(this.tempDir, "seg_%05d.mkv");
+    this.recordPath = join(this.tempDir, "rolling.mkv");
+    this.startEpochMs = Date.now();
 
-    this.scrcpyProc = spawn(
-      "scrcpy",
-      [
-        "--serial",
-        serial,
-        "--no-playback",
-        "--no-audio",
-        "--max-fps=60",
-        "--record-format=mkv",
-        "--record=-",
-      ],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-    );
-
-    this.ffmpegProc = spawn(
-      "ffmpeg",
-      [
-        "-loglevel",
-        "error",
-        "-f",
-        "matroska",
-        "-i",
-        "pipe:0",
-        "-c",
-        "copy",
-        "-f",
-        "segment",
-        "-segment_time",
-        String(SEGMENT_SECONDS),
-        "-reset_timestamps",
-        "1",
-        segmentPattern,
-      ],
-      { stdio: ["pipe", "ignore", "ignore"], windowsHide: true },
-    );
-
-    if (this.scrcpyProc.stdout && this.ffmpegProc.stdin) {
-      this.scrcpyProc.stdout.pipe(this.ffmpegProc.stdin);
-    }
+    this.scrcpyProc = spawn("scrcpy", buildScrcpyArgs(serial, this.recordPath), {
+      stdio: ["ignore", "ignore", "ignore"],
+      windowsHide: true,
+    });
 
     this.scrcpyProc.on("error", () => {
       this.active = false;
     });
-    this.ffmpegProc.on("error", () => {
+    this.scrcpyProc.on("exit", () => {
       this.active = false;
     });
 
     this.active = true;
-    this.pruneTimer = setInterval(() => {
-      void this.pruneOldSegments();
-    }, 5000);
-    this.pruneTimer.unref?.();
-  }
-
-  private async pruneOldSegments(): Promise<void> {
-    if (!this.tempDir) return;
-    const cutoff = Date.now() - RETENTION_MS;
-    try {
-      const files = await readdir(this.tempDir);
-      for (const file of files) {
-        if (!file.endsWith(".mkv")) continue;
-        const full = join(this.tempDir, file);
-        const info = await stat(full);
-        if (info.mtimeMs < cutoff) {
-          await rm(full, { force: true });
-        }
-      }
-    } catch {
-      // Best-effort ring pruning
-    }
   }
 
   async sliceClip(
@@ -104,87 +92,55 @@ export class ScrcpyVideoBuffer {
     postMs: number,
     outPath: string,
   ): Promise<boolean> {
-    if (!this.tempDir || !this.active) return false;
+    if (!this.recordPath || !existsSync(this.recordPath)) return false;
 
     const waitMs = eventTimeEpochMs + postMs - Date.now();
     if (waitMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(waitMs, 4000)));
     }
 
-    try {
-      const files = (await readdir(this.tempDir))
-        .filter((f) => f.endsWith(".mkv"))
-        .sort();
+    const offsetSec = Math.max(0, (eventTimeEpochMs - this.startEpochMs - preMs) / 1000);
+    const durationSec = (preMs + postMs) / 1000;
 
-      const startMs = eventTimeEpochMs - preMs - SEGMENT_SECONDS * 1000;
-      const endMs = eventTimeEpochMs + postMs + SEGMENT_SECONDS * 1000;
-      const selected: string[] = [];
-
-      for (const file of files) {
-        const full = join(this.tempDir, file);
-        const info = await stat(full);
-        if (info.mtimeMs >= startMs && info.mtimeMs <= endMs && info.size > 0) {
-          selected.push(full);
-        }
-      }
-
-      if (selected.length === 0) return false;
-
-      const listPath = join(this.tempDir, `concat_${Date.now()}.txt`);
-      const listContent = selected
-        .map((p) => `file '${p.replace(/'/g, "'\\''")}'`)
-        .join("\n");
-      await writeFile(listPath, listContent + "\n", "utf8");
-
-      const res = await this.runner.run(
-        "ffmpeg",
-        [
-          "-y",
-          "-loglevel",
-          "error",
-          "-f",
-          "concat",
-          "-safe",
-          "0",
-          "-i",
-          listPath,
-          "-c",
-          "copy",
-          "-movflags",
-          "+faststart",
-          outPath,
-        ],
-        { timeoutMs: 15_000 },
-      );
-
-      await rm(listPath, { force: true });
-      return res.exitCode === 0;
-    } catch {
-      return false;
-    }
+    const res = await this.runner.run(
+      "ffmpeg",
+      buildFfmpegSliceArgs(this.recordPath, offsetSec, durationSec, outPath),
+      { timeoutMs: 15_000 },
+    );
+    return res.exitCode === 0;
   }
 
   async stop(): Promise<void> {
     this.active = false;
-    if (this.pruneTimer) {
-      clearInterval(this.pruneTimer);
-      this.pruneTimer = null;
+    if (this.scrcpyProc) {
+      const proc = this.scrcpyProc;
+      this.scrcpyProc = null;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          try {
+            proc.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+          resolve();
+        }, 1500);
+        proc.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        try {
+          proc.kill("SIGINT");
+        } catch {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
     }
-    try {
-      this.scrcpyProc?.kill("SIGTERM");
-    } catch {
-      // ignore
-    }
-    try {
-      this.ffmpegProc?.kill("SIGTERM");
-    } catch {
-      // ignore
-    }
-    this.scrcpyProc = null;
-    this.ffmpegProc = null;
+
     if (this.tempDir) {
       const dir = this.tempDir;
       this.tempDir = null;
+      this.recordPath = null;
       await rm(dir, { recursive: true, force: true });
     }
   }

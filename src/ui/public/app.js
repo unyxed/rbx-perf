@@ -6,6 +6,7 @@
     live: "Live Monitor",
     hitches: "Hitch Inbox",
     diff: "Session Diff",
+    workbench: "A/B Workbench",
   };
 
   const state = {
@@ -865,4 +866,75 @@
   connectWatchEvents();
   void refreshDoctor();
   void refreshAll();
+
+  // Optional LAB PerfAgent bridge status polling (only active when A/B Workbench is visible)
+  async function refreshBridge() {
+    try {
+      const res = await fetch("/api/bridge/status");
+      if (!res.ok) return;
+      const st = await res.json();
+      const pill = $("bridge-status-pill");
+      pill.textContent = st.connected ? `Connected (${st.clientId || "LAB"})` : "Bridge Disconnected";
+      pill.className = `pill ${st.connected ? "pass" : ""}`;
+      const wrap = $("bridge-toggles");
+      const entries = Object.entries(st.toggles || {});
+      if (!st.connected || entries.length === 0) return;
+      wrap.innerHTML = entries
+        .map(
+          ([name, value]) => `
+          <div class="place-row">
+            <div class="place-info">
+              <div class="place-name mono">${escapeHtml(name)}</div>
+              <div class="place-metrics">Current: ${escapeHtml(JSON.stringify(value))}</div>
+            </div>
+            <button class="btn ${value ? "btn-primary" : "btn-secondary"}" type="button" data-toggle-name="${escapeHtml(name)}" data-toggle-val="${escapeHtml(JSON.stringify(!value))}">
+              ${value ? "ON" : "OFF"}
+            </button>
+          </div>`,
+        )
+        .join("");
+      wrap.querySelectorAll("[data-toggle-name]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const name = btn.dataset.toggleName;
+          const value = JSON.parse(btn.dataset.toggleVal);
+          await fetch("/api/bridge/toggle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, value }),
+          });
+          void refreshBridge();
+        });
+      });
+    } catch {
+      // ignore offline
+    }
+  }
+
+  $("bridge-endpoint-url").textContent = `${location.origin}/api/bridge/heartbeat`;
+  $("btn-bench-run").addEventListener("click", async () => {
+    const out = $("bench-result");
+    out.classList.remove("hidden");
+    out.innerHTML = `<div class="empty-state">Running 3-window baseline sandwich (baseline → test → baseline)…</div>`;
+    const res = await fetch("/api/bench", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ windowSec: 10 }),
+    });
+    const report = await res.json();
+    if (!res.ok) {
+      out.innerHTML = `<div class="empty-state">${escapeHtml(report.error || "Benchmark failed")}</div>`;
+      return;
+    }
+    out.innerHTML = `
+      <div class="verdict-banner ${escapeHtml(report.verdict)}">
+        <span>BENCH VERDICT: ${escapeHtml(report.verdict)}</span>
+        <span class="small">Noise floor: ${report.noiseFloorFps ?? "—"} FPS · Drift: ${report.baselineDriftPct ?? "—"}%</span>
+      </div>
+      <ul>${(report.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
+    `;
+  });
+
+  setInterval(() => {
+    if (state.view === "workbench") void refreshBridge();
+  }, 2500);
 })();

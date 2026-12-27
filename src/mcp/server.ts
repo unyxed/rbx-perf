@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import type { DeviceAdapter } from "../adapters/device-adapter.js";
+import { BridgeState } from "../bridge/bridge-server.js";
 import { analyzeSession } from "../core/analyze-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
@@ -14,6 +15,7 @@ export interface McpDeps {
   adapter: DeviceAdapter;
   store: SessionStore;
   parserRegistry: ParserRegistry;
+  bridge?: BridgeState;
 }
 
 interface ActiveWatch {
@@ -41,6 +43,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   });
 
   const activeWatches = new Map<string, ActiveWatch>();
+  const bridge = deps.bridge ?? new BridgeState();
 
   server.registerTool(
     "perf_doctor",
@@ -291,6 +294,39 @@ export function createMcpServer(deps: McpDeps): McpServer {
           maxTempDelta,
         });
         return asTextResult(report);
+      } catch (err) {
+        return asTextResult({ ok: false, error: (err as Error).message }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "perf_list_toggles",
+    {
+      description: "List toggles registered by a connected LAB PerfAgent client.",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        return asTextResult({ toggles: bridge.listToggles() });
+      } catch (err) {
+        return asTextResult({ ok: false, error: (err as Error).message }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "perf_set_toggle",
+    {
+      description: "Remotely flip a registered toggle on a connected LAB PerfAgent client.",
+      inputSchema: {
+        name: z.string(),
+        value: z.union([z.boolean(), z.string(), z.number()]),
+      },
+    },
+    async ({ name, value }) => {
+      try {
+        return asTextResult(await bridge.setToggle(name, value));
       } catch (err) {
         return asTextResult({ ok: false, error: (err as Error).message }, true);
       }

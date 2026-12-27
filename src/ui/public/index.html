@@ -33,6 +33,10 @@
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M11 2.5v11M2.5 5.5h5M8.5 10.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Session Diff</span>
         </button>
+        <button class="nav-item" data-view="workbench" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h11M2.5 11h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="6" cy="5" r="1.8" fill="var(--bg-sidebar)" stroke="currentColor" stroke-width="1.4"/><circle cx="10.5" cy="11" r="1.8" fill="var(--bg-sidebar)" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span>A/B Workbench</span>
+        </button>
       </nav>
 
       <div class="sidebar-section">
@@ -295,6 +299,32 @@
           <div id="diff-result" class="panel">
             <div class="empty-state">Choose two sessions and click Compare Sessions to evaluate deltas, noise floor, graphics flags, and thermal drift.</div>
           </div>
+        </section>
+
+        <!-- VIEW 5: REMOTE A/B WORKBENCH (Optional LAB PerfAgent Bridge) -->
+        <section id="view-workbench" class="view">
+          <div class="view-header">
+            <div>
+              <h1 class="page-title">A/B Workbench</h1>
+              <p class="page-sub">Optional LAB-only PerfAgent bridge for live PC→mobile toggles and 3-window baseline sandwich benchmarks.</p>
+            </div>
+            <span class="pill" id="bridge-status-pill">Bridge Disconnected</span>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="section-title">Registered Live Toggles</span>
+              <button id="btn-bench-run" class="btn btn-primary" type="button">Run 10s Baseline Sandwich</button>
+            </div>
+            <div id="bridge-toggles" class="place-rows">
+              <div class="empty-state">
+                No LAB <code>PerfAgent</code> client connected yet. Set <code>ServerStorage.PerfAgentBridgeUrl</code> in an isolated LAB place to
+                <code id="bridge-endpoint-url">http://127.0.0.1:4321/api/bridge/heartbeat</code> (via a temporary HTTPS tunnel).
+              </div>
+            </div>
+          </div>
+
+          <div id="bench-result" class="panel hidden"></div>
         </section>
       </main>
     </div>

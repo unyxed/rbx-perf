@@ -51,17 +51,14 @@ No application code is written until Phase 0 review is approved.
 
 ---
 
-## Phase 4 — Optional In-Game Bridge (`PerfAgent`)
+## Phase 4 — Optional In-Game Bridge (`PerfAgent`) *(Implemented)*
 **Goal:** Remote PC→mobile A/B GPU toggles, phase labels, and deterministic automated benchmarks in LAB places.
-- Add `luau/PerfAgent/` (team/LAB gated, zero idle cost).
-- Add `src/bridge/` (`BridgeServer`, piggybacked command responses).
-- Add `rbxperf toggle`, automated baseline-sandwich `bench` mode, and Web UI Remote A/B Workbench tab.
-- **Exit criteria:** Flipping `shadows`/`particles`/`lights` from PC updates the live Android phone within ~500 ms and produces a drift-checked A/B benchmark table.
+- [x] `luau/PerfAgent/` (LAB-only gated, zero idle cost).
+- [x] `src/bridge/bridge-server.ts` (`BridgeState`, piggybacked toggle command responses + acks).
+- [x] `rbxperf toggle`, `rbxperf bench` (3-window baseline sandwich), MCP tools (`perf_list_toggles`, `perf_set_toggle`), and Web UI **A/B Workbench** view.
 
----
-
-## Phase 5 — Multi-Platform Extensions
+## Phase 5 — Multi-Platform Extensions *(Implemented — Hardware Verification Pending)*
 **Goal:** Extend cleanly behind `DeviceAdapter` without changing core/CLI/MCP/UI.
-- **`IosAdapter`:** iPhone/iPad via `:1338` over Wi-Fi or `iproxy` USB + optional device metadata.
-- **`LocalPcAdapter`** *(optional)*: local Roblox desktop client `:1338` + host OS metrics.
-- Cross-platform verification on macOS and Windows hosts.
+- [x] **`IosAdapter`:** iPhone/iPad via `:1338` over Wi-Fi (`--adapter ios --host <ip>`) or USB `iproxy`.
+- [x] **`LocalPcAdapter`:** local Roblox desktop client `:1338` (`--adapter local-pc`) + host OS metrics.
+- [ ] Cross-platform live verification on macOS, Windows, and real iOS hardware.
