@@ -22,3 +22,6 @@ sessions/
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Local scratchpad / personal backlog
+IDEAS.md

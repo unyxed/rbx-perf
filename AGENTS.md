@@ -10,6 +10,7 @@ Read this fully before editing code or documentation in this repository.
 2. [README.md](README.md) — principles and documentation index.
 3. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system boundaries and adapter interfaces.
 4. The feature doc for the area you are modifying (e.g., [docs/ANDROID_PIPELINE.md](docs/ANDROID_PIPELINE.md), [docs/CLI_AND_MCP.md](docs/CLI_AND_MCP.md), [docs/DATA_FORMATS.md](docs/DATA_FORMATS.md), [docs/IN_GAME_BRIDGE.md](docs/IN_GAME_BRIDGE.md), [docs/UI_DESIGN.md](docs/UI_DESIGN.md)).
+5. If a local `IDEAS.md` exists in the repo root (gitignored), read it to see the user's queued ideas and pick-up notes.
 
 ---
 
