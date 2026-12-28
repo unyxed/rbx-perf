@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { DeviceAdapter } from "../adapters/device-adapter.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
-import { generateSessionId, type SessionStore } from "./session-store.js";
+import { resolveAndRegisterPlace } from "./roblox-place-resolver.js";
+import { DEFAULT_EXPERIENCE, generateSessionId, type SessionStore } from "./session-store.js";
 import type {
   CaptureResult,
   CheckResult,
@@ -186,6 +187,18 @@ export async function captureOnce(
       }
     }
     await store.writeMeta(sessionId, meta);
+
+    if (
+      parsed.dumpMeta?.placeId &&
+      (!meta.experience || meta.experience === DEFAULT_EXPERIENCE)
+    ) {
+      const resolved = await resolveAndRegisterPlace(store, parsed.dumpMeta.placeId);
+      if (resolved) {
+        await store.moveSession(sessionId, resolved.experience, resolved.place);
+        meta.experience = resolved.experience;
+        meta.place = resolved.place;
+      }
+    }
 
     const gpuValues = hitchesDoc.hitches
       .map((h) => h.peakFrame?.gpuMs ?? null)

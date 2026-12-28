@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
 import { clusterHitches } from "./hitch-clusterer.js";
+import { resolveAndRegisterPlace } from "./roblox-place-resolver.js";
 import { generateSessionId, type SessionStore } from "./session-store.js";
 import type {
   CaptureResult,
@@ -45,10 +46,10 @@ export async function importMicroProfilerDump(
   let experience = options.experience;
   let place = options.place;
   if ((!experience || !place) && dm?.placeId) {
-    const matched = await store.findPlaceByPlaceId(dm.placeId);
-    if (matched) {
-      experience = experience ?? matched.experience;
-      place = place ?? matched.place;
+    const resolved = await resolveAndRegisterPlace(store, dm.placeId);
+    if (resolved) {
+      experience = experience ?? resolved.experience;
+      place = place ?? resolved.place;
     }
   }
 

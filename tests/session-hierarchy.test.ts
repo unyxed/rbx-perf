@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { clearPlaceResolverCache, resolveAndRegisterPlace } from "../src/core/roblox-place-resolver.js";
 import { SessionStore } from "../src/core/session-store.js";
 import { SCHEMA_VERSION } from "../src/core/types.js";
 
@@ -104,5 +105,56 @@ describe("SessionStore Experience -> Place -> Session hierarchy", () => {
     const tree = await store.listExperiences();
     expect(tree[0]?.slug).toBe("unassigned");
     expect(tree[0]?.places[0]?.slug).toBe("default");
+  });
+
+  it("resolves placeId via API, creates Experience/Place, and moves unassigned sessions", async () => {
+    clearPlaceResolverCache();
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/universes/v1/places/139723923440999/universe")) {
+        return new Response(JSON.stringify({ universeId: 10335163811 }), { status: 200 });
+      }
+      if (url.includes("/v2/assets/139723923440999/details")) {
+        return new Response(JSON.stringify({ Name: "Main.Christmas" }), { status: 200 });
+      }
+      if (url.includes("/v1/games?universeIds=10335163811")) {
+        return new Response(JSON.stringify({ data: [{ id: 10335163811, name: "Sail Me!" }] }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const sessionId = "2026-12-28_13-59_move-me";
+    await store.createSession({
+      schemaVersion: SCHEMA_VERSION,
+      sessionId,
+      startedAt: "2026-12-28T13:59:00.000Z",
+      endedAt: null,
+      adapter: "android-usb",
+      mode: "zero-code",
+      device: { id: "D1", manufacturer: "samsung", model: "SM-A336E", androidVersion: "16", ramMb: 7399, refreshRateHz: 90, soc: "s5e8825" },
+      frameSource: null,
+      videoEnabled: false,
+      estimatedVideoOffsetMs: null,
+      tags: [],
+      flags: { placeId: "139723923440999" },
+      note: null,
+      config: { hitchMs: 45, relativeSpike: 2, cooldownMs: 4000, captureFrames: 60 },
+      parser: { name: "libmp", version: "1.1" },
+    });
+
+    const resolved = await resolveAndRegisterPlace(store, "139723923440999", mockFetch);
+    expect(resolved).toEqual({
+      experience: "sail-me",
+      place: "main-christmas",
+      experienceName: "Sail Me!",
+      placeName: "Main.Christmas",
+      universeId: "10335163811",
+    });
+
+    const movedDir = await store.moveSession(sessionId, resolved!.experience, resolved!.place);
+    expect(movedDir).toBe(join(tempDir, "sail-me", "main-christmas", sessionId));
+    expect((await store.readMeta(sessionId))?.experience).toBe("sail-me");
+    expect((await store.readMeta(sessionId))?.place).toBe("main-christmas");
+    expect(await store.resolveSessionDir(sessionId)).toBe(movedDir);
   });
 });

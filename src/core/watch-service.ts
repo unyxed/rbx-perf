@@ -3,7 +3,8 @@ import type { DeviceAdapter } from "../adapters/device-adapter.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
 import { clusterHitches, percentile } from "./hitch-clusterer.js";
 import { HitchDetector } from "./hitch-detector.js";
-import { generateSessionId, type SessionStore } from "./session-store.js";
+import { resolveAndRegisterPlace } from "./roblox-place-resolver.js";
+import { DEFAULT_EXPERIENCE, generateSessionId, type SessionStore } from "./session-store.js";
 import type {
   FrameSample,
   HitchesDocument,
@@ -236,6 +237,32 @@ export function startWatchSession(
         });
 
         meta.parser = { name: parsed.parserName, version: parsed.parserVersion };
+        if (parsed.dumpMeta) {
+          if (parsed.dumpMeta.placeId && !meta.flags.placeId) {
+            meta.flags.placeId = parsed.dumpMeta.placeId;
+          }
+          if (parsed.dumpMeta.qualityLevel && !meta.flags.graphics) {
+            meta.flags.graphics = parsed.dumpMeta.qualityLevel;
+          }
+          if (parsed.dumpMeta.graphicsMode && !meta.flags.graphicsMode) {
+            meta.flags.graphicsMode = parsed.dumpMeta.graphicsMode;
+          }
+          if (parsed.dumpMeta.build) {
+            meta.role = parsed.dumpMeta.build;
+          }
+          if (
+            parsed.dumpMeta.placeId &&
+            (!meta.experience || meta.experience === DEFAULT_EXPERIENCE)
+          ) {
+            const resolved = await resolveAndRegisterPlace(store, parsed.dumpMeta.placeId);
+            if (resolved) {
+              await store.moveSession(sessionId, resolved.experience, resolved.place);
+              meta.experience = resolved.experience;
+              meta.place = resolved.place;
+            }
+          }
+          await store.writeMeta(sessionId, meta);
+        }
         if (parsed.note && !warnings.includes(parsed.note)) {
           warnings.push(parsed.note);
         }

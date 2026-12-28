@@ -1364,6 +1364,26 @@
     void refreshDoctor();
     void refreshAll();
   });
+  $("btn-auto-organize")?.addEventListener("click", async () => {
+    const btn = $("btn-auto-organize");
+    btn.textContent = "Organizing…";
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/sessions/auto-organize", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        btn.textContent = data.movedCount > 0 ? `Moved ${data.movedCount}` : "Up to date";
+        await refreshAll();
+      } else {
+        btn.textContent = "Auto-Organize";
+      }
+    } catch {
+      btn.textContent = "Auto-Organize";
+    } finally {
+      btn.disabled = false;
+      setTimeout(() => { btn.textContent = "Auto-Organize"; }, 1800);
+    }
+  });
   $("btn-new-exp").addEventListener("click", () => { $("exp-name").value = ""; $("exp-universe").value = ""; openModal("modal-exp"); });
   $("btn-sidebar-new-exp").addEventListener("click", () => { $("exp-name").value = ""; $("exp-universe").value = ""; openModal("modal-exp"); });
   $("btn-clear-filter").addEventListener("click", () => {

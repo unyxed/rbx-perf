@@ -13,8 +13,9 @@ import { diffSessions } from "../core/diff-engine.js";
 import { importMicroProfilerDump } from "../core/import-service.js";
 import { diffSessionMemory, getSessionMemory } from "../core/memory-service.js";
 import { PresetStore } from "../core/presets.js";
+import { resolveAndRegisterPlace } from "../core/roblox-place-resolver.js";
 import { lookupScope } from "../core/scope-kb.js";
-import type { SessionStore } from "../core/session-store.js";
+import { DEFAULT_EXPERIENCE, type SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION, type AssetCensusDocument, type BridgeHeartbeatPayload } from "../core/types.js";
 import { startWatchSession, type WatchController, type WatchEvent } from "../core/watch-service.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
@@ -361,6 +362,54 @@ export function createUiServer(deps: UiDeps): Server {
         const preset = await presetStore.getPreset(presetSlug);
         const report = await auditSession(deps.store, sessionId, preset);
         sendJson(res, 200, report);
+        return;
+      }
+
+      // API: auto-organize unassigned sessions by resolving placeId from metadata or LibMP dump
+      if (method === "POST" && pathname === "/api/sessions/auto-organize") {
+        const all = await deps.store.listSessions();
+        const moved: Array<{ sessionId: string; experience: string; place: string; placeId: string }> = [];
+        for (const s of all) {
+          if (s.experience !== DEFAULT_EXPERIENCE) continue;
+          let placeId = s.flags?.placeId ?? null;
+          if (!placeId) {
+            const sessionPath =
+              (await deps.store.resolveSessionDir(s.sessionId)) ?? deps.store.sessionDir(s.sessionId);
+            const firstDump = join(sessionPath, "captures", "hitch_0001.html");
+            if (existsSync(firstDump)) {
+              try {
+                const parsed = await deps.parserRegistry.parseBest(firstDump);
+                placeId = parsed.dumpMeta?.placeId ?? null;
+                if (placeId) {
+                  const meta = await deps.store.readMeta(s.sessionId);
+                  if (meta) {
+                    meta.flags.placeId = placeId;
+                    if (parsed.dumpMeta?.qualityLevel && !meta.flags.graphics) {
+                      meta.flags.graphics = parsed.dumpMeta.qualityLevel;
+                    }
+                    if (parsed.dumpMeta?.graphicsMode && !meta.flags.graphicsMode) {
+                      meta.flags.graphicsMode = parsed.dumpMeta.graphicsMode;
+                    }
+                    await deps.store.writeMeta(s.sessionId, meta);
+                  }
+                }
+              } catch {
+                // skip unreadable capture
+              }
+            }
+          }
+          if (!placeId) continue;
+          const resolved = await resolveAndRegisterPlace(deps.store, placeId);
+          if (!resolved) continue;
+          await deps.store.moveSession(s.sessionId, resolved.experience, resolved.place);
+          moved.push({
+            sessionId: s.sessionId,
+            experience: resolved.experience,
+            place: resolved.place,
+            placeId,
+          });
+        }
+        sendJson(res, 200, { ok: true, movedCount: moved.length, moved });
         return;
       }
 

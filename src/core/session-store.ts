@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   AssetCensusDocument,
@@ -332,6 +332,35 @@ export class SessionStore {
     const relativePath = `captures/${hitchId}.html`;
     await writeFile(join(dir, `${hitchId}.html`), html, "utf8");
     return relativePath;
+  }
+
+  async moveSession(
+    sessionId: string,
+    experienceSlug: string,
+    placeSlug: string,
+  ): Promise<string> {
+    const expSlug = slugifyLabel(experienceSlug);
+    const plSlug = slugifyLabel(placeSlug);
+    const currentDir = await this.resolveSessionDir(sessionId);
+    if (!currentDir) {
+      throw new Error(`Session '${sessionId}' not found in ${this.rootDir}`);
+    }
+
+    const parentDir = this.placeDir(expSlug, plSlug);
+    const targetDir = join(parentDir, sessionId);
+    if (currentDir !== targetDir) {
+      await mkdir(parentDir, { recursive: true });
+      await rename(currentDir, targetDir);
+      this.dirCache.set(sessionId, targetDir);
+    }
+
+    const meta = await readJsonFile<SessionMeta>(join(targetDir, "meta.json"));
+    if (meta) {
+      meta.experience = expSlug;
+      meta.place = plSlug;
+      await writeFile(join(targetDir, "meta.json"), JSON.stringify(meta, null, 2) + "\n", "utf8");
+    }
+    return targetDir;
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
