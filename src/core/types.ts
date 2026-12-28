@@ -114,16 +114,25 @@ export interface ParsedDump {
 }
 
 export type MemoryGroupKind = "gpu" | "scripts" | "engine";
+export type MemoryOwnership = "game" | "roblox" | "observer";
 
 export interface MemoryCategoryNode {
   path: string;
   label: string;
   group: MemoryGroupKind;
+  ownership: MemoryOwnership;
   bytes: number;
   mb: number;
   sharePct: number;
   description: string;
   checkFirst: string;
+}
+
+export interface MemoryOwnershipSummary {
+  gameControllableMb: number;
+  robloxTrackedMb: number;
+  observerBufferMb: number;
+  untrackedOsDriverMb: number | null;
 }
 
 export interface AllocationSummary {
@@ -145,6 +154,7 @@ export interface MemorySnapshot {
   coreScriptMb: number | null;
   instanceCount: number | null;
   partCount: number | null;
+  ownershipSummary: MemoryOwnershipSummary;
   categories: MemoryCategoryNode[];
   allocations: AllocationSummary;
 }

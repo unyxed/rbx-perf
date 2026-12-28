@@ -192,9 +192,11 @@ export function formatAuditReport(report: AuditReport): string {
 
 export function formatMemoryView(view: SessionMemoryView): string {
   const m = view.memory;
+  const own = m.ownershipSummary;
   const lines = [
     `Memory: ${view.sessionId} (${view.role}, ${view.hitchId})`,
     `  Process used: ${m.processUsedMb ?? "n/a"} MB  (MicroProfiler buffer: ${m.microprofilerBufferMb ?? "n/a"} MB · Est. Game+App: ${m.gameAppEstimatedMb ?? "n/a"} MB)`,
+    `  Ownership:    Your Game ${own.gameControllableMb.toFixed(2)} MB · Roblox App/Core ${own.robloxTrackedMb.toFixed(2)} MB · MP Buffer ${own.observerBufferMb.toFixed(2)} MB · Untracked OS/Driver ${own.untrackedOsDriverMb !== null ? own.untrackedOsDriverMb.toFixed(2) : "n/a"} MB`,
     `  GPU total:    ${m.gpuTotalMb ?? "n/a"} MB  ·  CPU tracked: ${m.cpuTrackedMb ?? "n/a"} MB`,
     `  Luau heap:    experience ${m.experienceScriptMb ?? "n/a"} MB  ·  core ${m.coreScriptMb ?? "n/a"} MB`,
     `  Instances:    ${m.instanceCount ?? "n/a"}  ·  Parts: ${m.partCount ?? "n/a"}`,
@@ -204,7 +206,7 @@ export function formatMemoryView(view: SessionMemoryView): string {
   ];
   for (const c of m.categories.slice(0, 12)) {
     lines.push(
-      `    - ${c.label.padEnd(32)} ${c.mb.toFixed(2).padStart(7)} MB (${c.sharePct.toFixed(1).padStart(4)}%)  [${c.group}]`,
+      `    - ${c.label.padEnd(32)} ${c.mb.toFixed(2).padStart(7)} MB (${c.sharePct.toFixed(1).padStart(4)}%)  [${c.group} · ${c.ownership}]`,
     );
   }
   return lines.join("\n");

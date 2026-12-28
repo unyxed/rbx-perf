@@ -25,11 +25,18 @@ function makeMem(overrides: Partial<MemorySnapshot>): MemorySnapshot {
     coreScriptMb: 60,
     instanceCount: 50000,
     partCount: 2000,
+    ownershipSummary: {
+      gameControllableMb: 154,
+      robloxTrackedMb: 0,
+      observerBufferMb: 100,
+      untrackedOsDriverMb: 946,
+    },
     categories: [
       {
         path: "memorygpu/render/texture/asset",
         label: "3D Asset Textures",
         group: "gpu",
+        ownership: "game",
         bytes: 140 * 1024 * 1024,
         mb: 140,
         sharePct: 50,
@@ -40,6 +47,7 @@ function makeMem(overrides: Partial<MemorySnapshot>): MemorySnapshot {
         path: "script/experience/default/total_bytes",
         label: "Your Experience Luau Heap",
         group: "scripts",
+        ownership: "game",
         bytes: 14 * 1024 * 1024,
         mb: 14,
         sharePct: 5,
@@ -152,6 +160,19 @@ describe("Memory Treemap, Leak Diff, Asset Census, and Server Mode", () => {
       expect(paths.has("memorygpu/vulkan/deviceMemory")).toBe(false);
       expect(paths.has("microprofiler/memory_used_bytes")).toBe(false);
       expect(paths.has("memorygpu/render/texture/asset")).toBe(true);
+
+      // Verify 4-bucket ownership split sums cleanly to processUsedMb
+      const own = mem.ownershipSummary;
+      expect(own.gameControllableMb).toBeGreaterThan(250);
+      expect(own.robloxTrackedMb).toBeGreaterThan(180);
+      expect(own.observerBufferMb).toBeGreaterThan(100);
+      expect(own.untrackedOsDriverMb).not.toBeNull();
+      const bucketSum =
+        own.gameControllableMb +
+        own.robloxTrackedMb +
+        own.observerBufferMb +
+        (own.untrackedOsDriverMb ?? 0);
+      expect(Math.abs(bucketSum - (mem.processUsedMb ?? 0))).toBeLessThan(0.5);
 
       // Verify server dump import + server-60hz preset works cleanly end-to-end
       const html = await readFile(realDump, "utf8");

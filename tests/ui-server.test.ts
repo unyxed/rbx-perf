@@ -85,7 +85,10 @@ describe("UI server", () => {
 
     const indexRes = await fetch(`${baseUrl}/`);
     expect(indexRes.status).toBe(200);
-    expect(await indexRes.text()).toContain("rbx-perf");
+    const indexHtml = await indexRes.text();
+    expect(indexHtml).toContain("rbx-perf");
+    expect(indexHtml).toContain('data-view="memory"');
+    expect(indexHtml).toContain('data-view="server"');
 
     const cssRes = await fetch(`${baseUrl}/styles.css`);
     expect(cssRes.status).toBe(200);

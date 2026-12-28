@@ -6,6 +6,8 @@ import type {
   AllocationSummary,
   MemoryCategoryNode,
   MemoryGroupKind,
+  MemoryOwnership,
+  MemoryOwnershipSummary,
   MemorySnapshot,
   ParsedDump,
   ParsedFrame,
@@ -257,6 +259,7 @@ const MEMORY_LABELS: Array<{
   pattern: RegExp;
   label: string;
   group: MemoryGroupKind;
+  ownership: MemoryOwnership;
   description: string;
   checkFirst: string;
 }> = [
@@ -264,6 +267,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/texture\/asset$/,
     label: "3D Asset Textures",
     group: "gpu",
+    ownership: "game",
     description: "Streamed GPU VRAM for SurfaceAppearances, Decals, MeshPart textures, and UI images.",
     checkFirst: "Reduce unique textures, keep UI images at displayed size (UI is not streamed), and prefer 512² maps.",
   },
@@ -271,6 +275,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/gpu_geom_mgr$/,
     label: "Mesh & Geometry Buffers",
     group: "gpu",
+    ownership: "game",
     description: "GPU vertex/index buffers for MeshParts, Unions, and BaseParts.",
     checkFirst: "Reuse shared MeshIds so Roblox instances them; simplify high-triangle unions.",
   },
@@ -278,6 +283,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/texture\/composit$/,
     label: "Composite / Avatar Textures",
     group: "gpu",
+    ownership: "game",
     description: "Runtime-composited textures for characters, clothing, and layered rigs.",
     checkFirst: "Reduce simultaneous unique character rigs or use simpler NPC textures.",
   },
@@ -285,6 +291,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/shadowmap$/,
     label: "Shadow Maps",
     group: "gpu",
+    ownership: "game",
     description: "GPU render targets allocated for shadow mapping.",
     checkFirst: "Disable GlobalShadows on low-end presets or limit shadow-casting lights/parts.",
   },
@@ -292,6 +299,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/swapchain$/,
     label: "Swapchain Framebuffers",
     group: "gpu",
+    ownership: "roblox",
     description: "Display back-buffers allocated by the mobile GPU driver.",
     checkFirst: "Baseline display overhead proportional to screen resolution.",
   },
@@ -299,6 +307,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/fonts$/,
     label: "Font Atlases (GPU)",
     group: "gpu",
+    ownership: "game",
     description: "Rasterized glyph atlases uploaded to GPU memory.",
     checkFirst: "Limit the number of distinct custom font families used in UI.",
   },
@@ -306,6 +315,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/envmap$/,
     label: "Environment / Reflection Map",
     group: "gpu",
+    ownership: "game",
     description: "Cubemap reflections used for PBR materials and EnvironmentSpecularScale.",
     checkFirst: "Lower reflection intensity/detail if GPU memory is tight.",
   },
@@ -313,6 +323,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/system$/,
     label: "Render System Buffers",
     group: "gpu",
+    ownership: "roblox",
     description: "Internal GPU shader/pipeline state and render bookkeeping buffers.",
     checkFirst: "Scales with active materials, shaders, and draw-call complexity.",
   },
@@ -320,6 +331,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/target$/,
     label: "Render Targets",
     group: "gpu",
+    ownership: "roblox",
     description: "Offscreen post-FX and scene rendering targets.",
     checkFirst: "Post-processing effects (Bloom, DepthOfField, Blur) increase target memory.",
   },
@@ -327,6 +339,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/perform\/terrain\/texture$/,
     label: "Terrain Textures",
     group: "gpu",
+    ownership: "game",
     description: "GPU texture arrays for Roblox Terrain materials.",
     checkFirst: "Reduce distinct Terrain materials where possible.",
   },
@@ -334,6 +347,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/perform\/terrain\/mesh$/,
     label: "Terrain Meshes",
     group: "gpu",
+    ownership: "game",
     description: "GPU geometry buffers for loaded Terrain chunks.",
     checkFirst: "Enable StreamingEnabled and reduce Terrain voxel complexity.",
   },
@@ -341,6 +355,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/texture\/local$/,
     label: "Local / Procedural Textures",
     group: "gpu",
+    ownership: "game",
     description: "Locally generated or EditableImage textures in GPU memory.",
     checkFirst: "Destroy unused EditableImages and keep dimensions minimal.",
   },
@@ -348,6 +363,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/particles$/,
     label: "Particles (GPU)",
     group: "gpu",
+    ownership: "game",
     description: "GPU buffers for ParticleEmitters, Beams, and Trails.",
     checkFirst: "Lower emitter rates/lifetimes and cull distant ambient effects.",
   },
@@ -355,6 +371,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/lightgrid$/,
     label: "Light Grid",
     group: "gpu",
+    ownership: "game",
     description: "3D voxel lighting grid stored on GPU.",
     checkFirst: "Limit dynamic Light ranges and counts.",
   },
@@ -362,6 +379,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memorygpu\/render\/peffects$/,
     label: "Post-Processing Effects",
     group: "gpu",
+    ownership: "game",
     description: "Buffers for SunRays, Bloom, ColorCorrection, and DepthOfField.",
     checkFirst: "Turn off optional post-FX on low-end mobile quality tiers.",
   },
@@ -369,6 +387,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^script\/experience\/default\/total_bytes$/,
     label: "Your Experience Luau Heap",
     group: "scripts",
+    ownership: "game",
     description: "Memory allocated by your game's scripts (tables, closures, strings, buffers).",
     checkFirst: "Growing steadily over time = leak (disconnect connections, clear player tables on leave).",
   },
@@ -376,6 +395,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^script\/experience\/core\/total_bytes$/,
     label: "Roblox Core Scripts (Experience)",
     group: "scripts",
+    ownership: "roblox",
     description: "Roblox's built-in CoreScripts running inside the experience VM.",
     checkFirst: "Mostly fixed engine baseline — compare deltas rather than absolute value.",
   },
@@ -383,6 +403,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^script\/app\/core\/total_bytes$/,
     label: "Roblox App Shell (Luau)",
     group: "scripts",
+    ownership: "roblox",
     description: "LuaApp / universal menu UI memory managed by the Roblox client.",
     checkFirst: "Fixed Roblox client overhead — not controlled by your experience.",
   },
@@ -390,6 +411,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memory\/gui\/FontData$/,
     label: "Font Data (CPU)",
     group: "engine",
+    ownership: "game",
     description: "Raw font files cached in CPU memory.",
     checkFirst: "Reduce distinct font assets loaded at once.",
   },
@@ -397,6 +419,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memory\/default$/,
     label: "Engine Default Pool",
     group: "engine",
+    ownership: "roblox",
     description: "General C++ engine allocations without a narrower memory category.",
     checkFirst: "Watch monotonic growth across 10-minute diffs.",
   },
@@ -404,6 +427,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memory\/instance\/signal$/,
     label: "Instance Signal Connections",
     group: "engine",
+    ownership: "game",
     description: "Memory held by RBXScriptConnection / Signal listeners.",
     checkFirst: "Rising counts point to leaked :Connect() handlers not disconnected on Destroy/leave.",
   },
@@ -411,6 +435,7 @@ const MEMORY_LABELS: Array<{
     pattern: /^memory\/openssl$/,
     label: "TLS / OpenSSL",
     group: "engine",
+    ownership: "roblox",
     description: "Network encryption buffers.",
     checkFirst: "Normal networking baseline.",
   },
@@ -431,6 +456,7 @@ const EXCLUDED_MEMORY_PATHS = new Set([
 function describeMemoryPath(path: string): {
   label: string;
   group: MemoryGroupKind;
+  ownership: MemoryOwnership;
   description: string;
   checkFirst: string;
 } {
@@ -439,6 +465,7 @@ function describeMemoryPath(path: string): {
       return {
         label: entry.label,
         group: entry.group,
+        ownership: entry.ownership,
         description: entry.description,
         checkFirst: entry.checkFirst,
       };
@@ -449,10 +476,12 @@ function describeMemoryPath(path: string): {
     : path.startsWith("script/")
       ? "scripts"
       : "engine";
+  const ownership: MemoryOwnership = path.startsWith("script/experience/default") ? "game" : "roblox";
   const tail = path.split("/").slice(-1)[0] ?? path;
   return {
     label: tail,
     group,
+    ownership,
     description: `Engine memory counter (${path}).`,
     checkFirst: "Compare across two captures with Memory Leak Diff to spot unexpected growth.",
   };
@@ -513,6 +542,7 @@ export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
         path,
         label: info.label,
         group: info.group,
+        ownership: info.ownership,
         bytes,
         mb: round2(bytes / BYTES_PER_MB),
         sharePct: totalBytes > 0 ? round2((bytes / totalBytes) * 100) : 0,
@@ -521,6 +551,26 @@ export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
       };
     })
     .sort((a, b) => b.bytes - a.bytes);
+
+  const gameBytes = categories
+    .filter((c) => c.ownership === "game")
+    .reduce((sum, c) => sum + c.bytes, 0);
+  const robloxBytes = categories
+    .filter((c) => c.ownership === "roblox")
+    .reduce((sum, c) => sum + c.bytes, 0);
+  const gameControllableMb = round2(gameBytes / BYTES_PER_MB);
+  const robloxTrackedMb = round2(robloxBytes / BYTES_PER_MB);
+  const observerBufferMb = microprofilerBufferMb ?? 0;
+  const untrackedOsDriverMb =
+    processUsedMb !== null
+      ? round2(Math.max(0, processUsedMb - (gameControllableMb + robloxTrackedMb + observerBufferMb)))
+      : null;
+  const ownershipSummary: MemoryOwnershipSummary = {
+    gameControllableMb,
+    robloxTrackedMb,
+    observerBufferMb,
+    untrackedOsDriverMb,
+  };
 
   const allocHistory = byPath.get("frame_stats/basic/alloc_count")?.history ?? [];
   let totalAllocCount = 0;
@@ -552,6 +602,7 @@ export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
     coreScriptMb,
     instanceCount,
     partCount,
+    ownershipSummary,
     categories,
     allocations,
   };

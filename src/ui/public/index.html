@@ -32,7 +32,11 @@
         </button>
         <button class="nav-item" data-view="memory" role="tab" aria-selected="false">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="10.5" y="2" width="3.5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="10.5" width="12" height="3.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
-          <span>Memory &amp; Server</span>
+          <span>Memory</span>
+        </button>
+        <button class="nav-item" data-view="server" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="9" width="12" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="4.5" cy="4.75" r="0.8" fill="currentColor"/><circle cx="4.5" cy="11.25" r="0.8" fill="currentColor"/></svg>
+          <span>Server</span>
         </button>
         <button class="nav-item" data-view="diff" role="tab" aria-selected="false">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M11 2.5v11M2.5 5.5h5M8.5 10.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -292,16 +296,16 @@
           </div>
         </section>
 
-        <!-- VIEW 4: MEMORY & SERVER -->
+        <!-- VIEW 4: MEMORY -->
         <section id="view-memory" class="view">
           <div class="view-header">
             <div>
-              <h1 class="page-title">Memory Treemap &amp; Server Mode</h1>
-              <p class="page-sub">Exact on-device LibMP 1.1 memory breakdown, X-Ray allocation activity, leak diffs, and server dump import.</p>
+              <h1 class="page-title">Memory Breakdown</h1>
+              <p class="page-sub">Exact on-device LibMP 1.1 memory split separating what your game controls from Roblox app/core overhead.</p>
             </div>
             <div class="toolbar-group">
-              <label class="btn btn-secondary" for="input-import-server-dump">Import Server .html</label>
-              <input id="input-import-server-dump" type="file" accept=".html" class="hidden" />
+              <span class="pill" id="mem-role-pill">CLIENT</span>
+              <span class="pill" id="mem-observer-pill">MP Buffer: —</span>
             </div>
           </div>
 
@@ -311,9 +315,24 @@
               <select id="mem-session-select" class="select wide"></select>
             </div>
             <div class="toolbar-group">
-              <span class="pill" id="mem-role-pill">CLIENT</span>
-              <span class="pill" id="mem-observer-pill">MP Buffer: —</span>
+              <span class="muted small">Ownership filter:</span>
+              <div class="segmented" id="mem-ownership-filter">
+                <button class="seg-btn active" data-owner="all" type="button">All</button>
+                <button class="seg-btn" data-owner="game" type="button">Your Game</button>
+                <button class="seg-btn" data-owner="roblox" type="button">Roblox App/Core</button>
+              </div>
             </div>
+          </div>
+
+          <div id="mem-ownership-card" class="panel">
+            <div class="panel-header">
+              <span class="section-title">Memory Ownership Split</span>
+              <span class="muted small mono" id="mem-process-total">Process Used: —</span>
+            </div>
+            <div id="mem-ownership-bar" class="ownership-bar">
+              <div class="empty-state" style="padding:8px;">Select a session with a LibMP 1.1 capture to inspect ownership split.</div>
+            </div>
+            <div id="mem-ownership-legend" class="ownership-legend"></div>
           </div>
 
           <div id="mem-kpis" class="kpi-grid">
@@ -377,7 +396,74 @@
           </div>
         </section>
 
-        <!-- VIEW 5: SESSION DIFF -->
+        <!-- VIEW 5: SERVER MODE -->
+        <section id="view-server" class="view">
+          <div class="view-header">
+            <div>
+              <h1 class="page-title">Server Mode</h1>
+              <p class="page-sub">Server Heartbeat FPS, 60 Hz audit, CPU flame graph, live LAB server telemetry, and server memory snapshot.</p>
+            </div>
+            <div class="toolbar-group">
+              <label class="btn btn-primary" for="input-import-server-dump">Import Server .html</label>
+              <input id="input-import-server-dump" type="file" accept=".html" class="hidden" />
+            </div>
+          </div>
+
+          <div class="panel inbox-toolbar">
+            <div class="toolbar-group">
+              <label class="label" for="srv-session-select">Server Session</label>
+              <select id="srv-session-select" class="select wide"></select>
+            </div>
+            <div class="toolbar-group">
+              <span class="pill" id="srv-bridge-pill">LAB Telemetry: Disconnected</span>
+            </div>
+          </div>
+
+          <div class="kpi-grid server-kpi-grid">
+            <div class="panel kpi"><span class="label">Heartbeat Hz</span><span class="kpi-value" id="srv-kpi-hz">—</span><span class="kpi-sub">Target 60 Hz</span></div>
+            <div class="panel kpi"><span class="label">Physics FPS</span><span class="kpi-value" id="srv-kpi-physics">—</span><span class="kpi-sub">Live LAB bridge</span></div>
+            <div class="panel kpi"><span class="label">Server RAM</span><span class="kpi-value" id="srv-kpi-ram">—</span><span class="kpi-sub">Live / snapshot MB</span></div>
+            <div class="panel kpi"><span class="label">Players</span><span class="kpi-value" id="srv-kpi-players">—</span><span class="kpi-sub">Connected</span></div>
+            <div class="panel kpi"><span class="label">Net Send</span><span class="kpi-value" id="srv-kpi-netsend">—</span><span class="kpi-sub">Kbps outbound</span></div>
+          </div>
+
+          <div id="srv-audit-card" class="panel audit-card hidden"></div>
+
+          <div class="chart-grid">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="section-title">Top Server CPU Scopes</span>
+                <span class="muted small">Hover or click for Roblox Docs</span>
+              </div>
+              <div id="srv-scopes" class="scope-bars">
+                <div class="empty-state">Import a Server MicroProfiler <code>.html</code> dump to inspect server frame timings and CPU scopes.</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="section-title">Server Memory Summary</span>
+                <button id="btn-srv-open-memory" class="btn btn-ghost hidden" type="button">Open Full Breakdown →</button>
+              </div>
+              <div id="srv-memory-summary">
+                <div class="empty-state">No server memory snapshot loaded yet.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="section-title mono">Server LibMP 1.1 Flame Graph</span>
+              <a id="srv-viewer-open-link" class="btn btn-secondary hidden" target="_blank" rel="noopener">Fullscreen</a>
+            </div>
+            <div id="srv-viewer-wrap" class="viewer-wrap hidden">
+              <iframe id="srv-inspector-iframe" title="Embedded Server LibMP 1.1 MicroProfiler Viewer"></iframe>
+            </div>
+            <div id="srv-viewer-empty" class="empty-state">Import a Server MicroProfiler dump above to view its embedded LibMP 1.1 flame graph.</div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: SESSION DIFF -->
         <section id="view-diff" class="view">
           <div class="panel diff-controls">
             <div class="toolbar-group">

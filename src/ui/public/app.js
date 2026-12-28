@@ -5,7 +5,8 @@
     experiences: "Experiences",
     live: "Live Monitor",
     hitches: "Hitch Inbox",
-    memory: "Memory & Server",
+    memory: "Memory",
+    server: "Server",
     diff: "Session Diff",
     workbench: "A/B Workbench",
   };
@@ -18,6 +19,8 @@
     presets: [],
     activePreset: "low-end-mobile",
     scopeKnowledge: {},
+    memoryOwnerFilter: "all",
+    lastMemoryView: null,
     filterExp: null,
     filterPlace: null,
     currentSessionData: null,
@@ -519,6 +522,24 @@
     if ($("mem-diff-base")) $("mem-diff-base").innerHTML = html;
     if ($("mem-diff-cand")) $("mem-diff-cand").innerHTML = html;
 
+    const serverSessions = state.sessions.filter((s) => s.role === "server");
+    const srvSel = $("srv-session-select");
+    if (srvSel) {
+      const prevSrv = srvSel.value;
+      srvSel.innerHTML = serverSessions.length
+        ? serverSessions
+            .map(
+              (s) =>
+                `<option value="${escapeHtml(s.sessionId)}">${escapeHtml(s.sessionId)} · ${escapeHtml(s.experience)}/${escapeHtml(s.place)}</option>`,
+            )
+            .join("")
+        : `<option value="">No server captures yet</option>`;
+      if (prevSrv && serverSessions.some((s) => s.sessionId === prevSrv)) {
+        srvSel.value = prevSrv;
+      }
+      if (srvSel.value) void loadServerSession(srvSel.value);
+    }
+
     if (prev && list.some((s) => s.sessionId === prev)) $("session-select").value = prev;
     if (list.length >= 2) {
       $("diff-baseline").value = list[1].sessionId;
@@ -535,6 +556,47 @@
     }
   }
 
+  function renderMemoryTreemap() {
+    const map = $("mem-treemap");
+    const detail = $("mem-detail-bar");
+    const view = state.lastMemoryView;
+    if (!map || !view) return;
+    const allCats = view.memory?.categories || [];
+    const filtered = allCats.filter((c) => {
+      if (state.memoryOwnerFilter === "all") return true;
+      return c.ownership === state.memoryOwnerFilter;
+    });
+    const cats = filtered.slice(0, 18);
+    if (!cats.length) {
+      map.innerHTML = `<div class="empty-state">No memory categories match this ownership filter.</div>`;
+      detail.classList.add("hidden");
+      return;
+    }
+    map.innerHTML = cats
+      .map(
+        (c, idx) => `
+          <button class="tm-tile group-${c.group}" data-cat-idx="${idx}" type="button" style="flex: ${Math.max(1, c.sharePct)} 1 ${Math.max(115, Math.min(360, c.sharePct * 12))}px;">
+            <span class="tm-title">${escapeHtml(c.label)}</span>
+            <span class="tm-val">${c.mb.toFixed(1)} MB · ${c.sharePct.toFixed(1)}% · ${escapeHtml(c.ownership || "roblox")}</span>
+          </button>`,
+      )
+      .join("");
+    map.querySelectorAll(".tm-tile").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        map.querySelectorAll(".tm-tile").forEach((t) => t.classList.remove("active"));
+        btn.classList.add("active");
+        const c = cats[Number(btn.dataset.catIdx)];
+        if (!c) return;
+        detail.classList.remove("hidden");
+        detail.innerHTML = `
+          <div><strong>${escapeHtml(c.label)}</strong> <span class="mono muted">(${escapeHtml(c.path)})</span> — <span class="mono">${c.mb.toFixed(2)} MB (${c.sharePct.toFixed(1)}%)</span> <span class="pill">${escapeHtml(c.ownership === "game" ? "Your Game" : "Roblox App/Core")}</span></div>
+          <div class="muted small">${escapeHtml(c.description)}</div>
+          <div class="small"><strong>Check first:</strong> ${escapeHtml(c.checkFirst)}</div>
+        `;
+      });
+    });
+  }
+
   async function loadMemory(sessionId) {
     const map = $("mem-treemap");
     if (!sessionId || !map) return;
@@ -545,6 +607,7 @@
       return;
     }
     const view = await res.json();
+    state.lastMemoryView = view;
     const m = view.memory;
     $("mem-role-pill").textContent = (view.role || "client").toUpperCase();
     $("mem-observer-pill").textContent = `MP Buffer: ${m.microprofilerBufferMb ?? "—"} MB`;
@@ -554,6 +617,42 @@
     $("mem-core-sub").textContent = `Core VM: ${m.coreScriptMb ?? "—"} MB`;
     $("mem-instances").textContent = m.instanceCount !== null ? m.instanceCount.toLocaleString() : "—";
     $("mem-parts-sub").textContent = `Parts: ${m.partCount !== null ? m.partCount.toLocaleString() : "—"}`;
+
+    // 4-bucket ownership split bar
+    const own = m.ownershipSummary;
+    const barEl = $("mem-ownership-bar");
+    const legEl = $("mem-ownership-legend");
+    const procEl = $("mem-process-total");
+    if (procEl) procEl.textContent = `Process Used: ${m.processUsedMb !== null ? `${m.processUsedMb.toFixed(1)} MB` : "—"}`;
+    if (own && barEl && legEl) {
+      const osMb = own.untrackedOsDriverMb ?? 0;
+      const total = Math.max(1, own.gameControllableMb + own.robloxTrackedMb + own.observerBufferMb + osMb);
+      const pct = (v) => ((v / total) * 100).toFixed(1);
+      barEl.innerHTML = [
+        { cls: "game", val: own.gameControllableMb, label: "Your Game" },
+        { cls: "roblox", val: own.robloxTrackedMb, label: "Roblox App/Core" },
+        { cls: "observer", val: own.observerBufferMb, label: "MP Buffer" },
+        { cls: "os", val: osMb, label: "Untracked OS/Driver" },
+      ]
+        .filter((s) => s.val > 0)
+        .map((s) => `<div class="own-seg ${s.cls}" style="width:${pct(s.val)}%" title="${s.label}: ${s.val.toFixed(1)} MB (${pct(s.val)}%)"></div>`)
+        .join("");
+      legEl.innerHTML = [
+        { cls: "game", label: "Your Game", val: `${own.gameControllableMb.toFixed(1)} MB`, note: `${pct(own.gameControllableMb)}%` },
+        { cls: "roblox", label: "Roblox App / Core", val: `${own.robloxTrackedMb.toFixed(1)} MB`, note: `${pct(own.robloxTrackedMb)}%` },
+        { cls: "observer", label: "MicroProfiler Buffer", val: `${own.observerBufferMb.toFixed(1)} MB`, note: "Observer cost" },
+        { cls: "os", label: "Untracked OS / Driver", val: own.untrackedOsDriverMb !== null ? `${osMb.toFixed(1)} MB` : "—", note: own.untrackedOsDriverMb !== null ? `${pct(osMb)}%` : "n/a" },
+      ]
+        .map(
+          (item) => `
+          <div class="own-item">
+            <div class="own-item-head"><span class="own-swatch ${item.cls}"></span><span>${escapeHtml(item.label)}</span></div>
+            <div class="own-val">${escapeHtml(item.val)}</div>
+            <div class="muted small">${escapeHtml(item.note)}</div>
+          </div>`,
+        )
+        .join("");
+    }
 
     // Phone RAM gauges
     const gauges = view.ramGauges || [];
@@ -570,36 +669,7 @@
            .join("")}</div>`
       : `<div class="muted small">RAM gauge unavailable (process memory counter missing).</div>`;
 
-    // Treemap tiles
-    const cats = (m.categories || []).slice(0, 18);
-    if (!cats.length) {
-      map.innerHTML = `<div class="empty-state">No memory categories found in this dump.</div>`;
-    } else {
-      map.innerHTML = cats
-        .map(
-          (c, idx) => `
-          <button class="tm-tile group-${c.group}" data-cat-idx="${idx}" type="button" style="flex: ${Math.max(1, c.sharePct)} 1 ${Math.max(115, Math.min(360, c.sharePct * 12))}px;">
-            <span class="tm-title">${escapeHtml(c.label)}</span>
-            <span class="tm-val">${c.mb.toFixed(1)} MB · ${c.sharePct.toFixed(1)}%</span>
-          </button>`,
-        )
-        .join("");
-      const detail = $("mem-detail-bar");
-      map.querySelectorAll(".tm-tile").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          map.querySelectorAll(".tm-tile").forEach((t) => t.classList.remove("active"));
-          btn.classList.add("active");
-          const c = cats[Number(btn.dataset.catIdx)];
-          if (!c) return;
-          detail.classList.remove("hidden");
-          detail.innerHTML = `
-            <div><strong>${escapeHtml(c.label)}</strong> <span class="mono muted">(${escapeHtml(c.path)})</span> — <span class="mono">${c.mb.toFixed(2)} MB (${c.sharePct.toFixed(1)}%)</span></div>
-            <div class="muted small">${escapeHtml(c.description)}</div>
-            <div class="small"><strong>Check first:</strong> ${escapeHtml(c.checkFirst)}</div>
-          `;
-        });
-      });
-    }
+    renderMemoryTreemap();
 
     // X-Ray allocation bar chart
     const counts = m.allocations?.perFrameCounts || [];
@@ -648,6 +718,133 @@
           setTimeout(() => { btn.textContent = "Copy"; }, 1200);
         });
       });
+    }
+  }
+
+  async function loadServerSession(sessionId) {
+    const auditCard = $("srv-audit-card");
+    const scopesEl = $("srv-scopes");
+    const memEl = $("srv-memory-summary");
+    const viewerWrap = $("srv-viewer-wrap");
+    const viewerEmpty = $("srv-viewer-empty");
+    const openLink = $("srv-viewer-open-link");
+    const memBtn = $("btn-srv-open-memory");
+    if (!sessionId) {
+      if (auditCard) auditCard.classList.add("hidden");
+      if (viewerWrap) viewerWrap.classList.add("hidden");
+      if (viewerEmpty) viewerEmpty.classList.remove("hidden");
+      if (openLink) openLink.classList.add("hidden");
+      if (memBtn) memBtn.classList.add("hidden");
+      return;
+    }
+
+    const [auditRes, sessRes, memRes] = await Promise.all([
+      fetch(`/api/sessions/${encodeURIComponent(sessionId)}/audit?preset=server-60hz`),
+      fetch(`/api/sessions/${encodeURIComponent(sessionId)}`),
+      fetch(`/api/sessions/${encodeURIComponent(sessionId)}/memory`),
+    ]);
+
+    if (auditRes.ok && auditCard) {
+      const audit = await auditRes.json();
+      const statusCls = audit.verdict === "PASS" ? "pass" : audit.verdict === "WARN" ? "warn" : "fail";
+      const checksHtml = (audit.checks || [])
+        .map(
+          (c) => `
+          <div class="audit-check ${c.status === "skip" ? "" : c.status}">
+            <div class="label">${escapeHtml(c.label)}</div>
+            <div class="audit-check-val">${c.actual !== null ? escapeHtml(c.actual) : "—"}</div>
+            <div class="muted small">Target ${escapeHtml(c.target)}</div>
+          </div>`,
+        )
+        .join("");
+      auditCard.classList.remove("hidden");
+      auditCard.innerHTML = `
+        <div class="audit-head">
+          <div class="toolbar-group">
+            <span class="pill ${statusCls}">SERVER AUDIT: ${escapeHtml(audit.verdict)}</span>
+            <span class="pill">server-60hz</span>
+            <span class="muted small">${escapeHtml(audit.bottleneckReason)}</span>
+          </div>
+          <span class="muted small mono">${audit.summary.pass} pass · ${audit.summary.warn} warn · ${audit.summary.fail} fail</span>
+        </div>
+        <div class="audit-checks">${checksHtml}</div>
+      `;
+
+      const scopes = audit.topScopes || [];
+      if (scopesEl) {
+        if (!scopes.length) {
+          scopesEl.innerHTML = `<div class="empty-state">No decoded server CPU scopes found.</div>`;
+        } else {
+          const maxMs = Math.max(...scopes.map((s) => s.avgInclusiveMs), 1);
+          scopesEl.innerHTML = scopes
+            .slice(0, 8)
+            .map((s) => {
+              const pct = Math.max(3, Math.round((s.avgInclusiveMs / maxMs) * 100));
+              const kb = s.knowledge;
+              const popover = kb
+                ? `<div class="scope-popover" role="tooltip">
+                    <div class="pill" style="margin-bottom:5px;">${escapeHtml(kb.category)}</div>
+                    <div>${escapeHtml(kb.summary)}</div>
+                    <div class="muted small" style="margin-top:5px;"><strong>Check first:</strong> ${escapeHtml(kb.checkFirst)}</div>
+                    <a href="${escapeHtml(kb.docsUrl)}" target="_blank" rel="noopener">Open Roblox Docs ↗</a>
+                  </div>`
+                : "";
+              return `
+                <div class="scope-row">
+                  <div class="scope-name-wrap">
+                    <button class="scope-trigger" type="button">${escapeHtml(s.name)}</button>
+                    ${popover}
+                  </div>
+                  <div class="scope-track"><div class="scope-fill" style="width:${pct}%"></div></div>
+                  <span class="mono align-right">${s.avgInclusiveMs.toFixed(2)} ms</span>
+                </div>`;
+            })
+            .join("");
+          scopesEl.querySelectorAll(".scope-trigger").forEach((trigger) => {
+            trigger.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const wrap = trigger.closest(".scope-name-wrap");
+              if (!wrap) return;
+              const wasPinned = wrap.classList.contains("pinned");
+              document.querySelectorAll(".scope-name-wrap.pinned").forEach((el) => el.classList.remove("pinned"));
+              if (!wasPinned) wrap.classList.add("pinned");
+            });
+          });
+        }
+      }
+    }
+
+    if (sessRes.ok) {
+      const data = await sessRes.json();
+      const firstHitch = data.hitches?.hitches?.[0];
+      if (firstHitch && viewerWrap && viewerEmpty && openLink) {
+        const viewerUrl = `/api/sessions/${encodeURIComponent(sessionId)}/capture/${encodeURIComponent(firstHitch.hitchId)}/viewer`;
+        $("srv-inspector-iframe").src = viewerUrl;
+        viewerWrap.classList.remove("hidden");
+        viewerEmpty.classList.add("hidden");
+        openLink.href = viewerUrl;
+        openLink.classList.remove("hidden");
+      }
+    }
+
+    if (memRes.ok && memEl) {
+      const mv = await memRes.json();
+      const m = mv.memory;
+      const own = m.ownershipSummary;
+      if (memBtn) {
+        memBtn.classList.remove("hidden");
+        memBtn.dataset.sessionId = sessionId;
+      }
+      memEl.innerHTML = `
+        <div class="metric-tiles" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+          <div class="metric-tile"><div class="label">Est. Game + App</div><div class="metric-tile-val">${m.gameAppEstimatedMb ?? "—"} MB</div></div>
+          <div class="metric-tile"><div class="label">Experience Luau Heap</div><div class="metric-tile-val">${m.experienceScriptMb ?? "—"} MB</div></div>
+          <div class="metric-tile"><div class="label">Your Game (Tracked)</div><div class="metric-tile-val">${own ? `${own.gameControllableMb.toFixed(1)} MB` : "—"}</div></div>
+          <div class="metric-tile"><div class="label">Instances / Parts</div><div class="metric-tile-val">${m.instanceCount !== null ? m.instanceCount.toLocaleString() : "—"}</div></div>
+        </div>
+      `;
+    } else if (memEl) {
+      memEl.innerHTML = `<div class="empty-state">No memory counters in this server dump.</div>`;
     }
   }
 
@@ -1049,6 +1246,25 @@
   $("mem-session-select").addEventListener("change", (e) => {
     void loadMemory(e.target.value);
   });
+  $("mem-ownership-filter")?.querySelectorAll("[data-owner]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.memoryOwnerFilter = btn.dataset.owner;
+      $("mem-ownership-filter").querySelectorAll("[data-owner]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      renderMemoryTreemap();
+    });
+  });
+  $("srv-session-select")?.addEventListener("change", (e) => {
+    void loadServerSession(e.target.value);
+  });
+  $("btn-srv-open-memory")?.addEventListener("click", () => {
+    const sid = $("btn-srv-open-memory").dataset.sessionId;
+    if (!sid) return;
+    setView("memory");
+    $("mem-session-select").value = sid;
+    void loadMemory(sid);
+  });
   $("btn-mem-diff").addEventListener("click", async () => {
     const b = $("mem-diff-base").value;
     const c = $("mem-diff-cand").value;
@@ -1080,8 +1296,9 @@
     if (res.ok) {
       const out = await res.json();
       await refreshAll();
-      $("mem-session-select").value = out.sessionId;
-      await loadMemory(out.sessionId);
+      setView("server");
+      if ($("srv-session-select")) $("srv-session-select").value = out.sessionId;
+      await loadServerSession(out.sessionId);
     }
     e.target.value = "";
   });
@@ -1196,6 +1413,20 @@
       const pill = $("bridge-status-pill");
       pill.textContent = st.connected ? `Connected (${st.clientId || "LAB"})` : "Bridge Disconnected";
       pill.className = `pill ${st.connected ? "pass" : ""}`;
+
+      // Update Server Mode live telemetry strip
+      const srvPill = $("srv-bridge-pill");
+      if (srvPill) {
+        srvPill.textContent = st.connected ? `LAB Telemetry: Live (${st.clientId || "LAB"})` : "LAB Telemetry: Disconnected";
+        srvPill.className = `pill ${st.connected ? "pass" : ""}`;
+      }
+      const stats = st.stats || {};
+      if ($("srv-kpi-hz")) $("srv-kpi-hz").textContent = stats.serverHeartbeatHz != null ? `${stats.serverHeartbeatHz} Hz` : "—";
+      if ($("srv-kpi-physics")) $("srv-kpi-physics").textContent = stats.physicsFps != null ? `${stats.physicsFps}` : "—";
+      if ($("srv-kpi-ram")) $("srv-kpi-ram").textContent = stats.serverMemoryMb != null ? `${stats.serverMemoryMb} MB` : "—";
+      if ($("srv-kpi-players")) $("srv-kpi-players").textContent = stats.playerCount != null ? `${stats.playerCount}` : "—";
+      if ($("srv-kpi-netsend")) $("srv-kpi-netsend").textContent = stats.dataSendKbps != null ? `${stats.dataSendKbps} Kbps` : "—";
+
       const wrap = $("bridge-toggles");
       const entries = Object.entries(st.toggles || {});
       if (!st.connected || entries.length === 0) return;
@@ -1255,6 +1486,6 @@
   });
 
   setInterval(() => {
-    if (state.view === "workbench") void refreshBridge();
+    if (state.view === "workbench" || state.view === "server") void refreshBridge();
   }, 2500);
 })();
