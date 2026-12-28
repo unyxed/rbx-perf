@@ -87,8 +87,11 @@ describe("UI server", () => {
     expect(indexRes.status).toBe(200);
     const indexHtml = await indexRes.text();
     expect(indexHtml).toContain("rbx-perf");
+    expect(indexHtml).toContain('data-role="client"');
+    expect(indexHtml).toContain('data-role="server"');
     expect(indexHtml).toContain('data-view="memory"');
-    expect(indexHtml).toContain('data-view="server"');
+    expect(indexHtml).toContain('id="mem-alloc-scopes"');
+    expect(indexHtml).not.toContain('data-view="server"');
 
     const cssRes = await fetch(`${baseUrl}/styles.css`);
     expect(cssRes.status).toBe(200);

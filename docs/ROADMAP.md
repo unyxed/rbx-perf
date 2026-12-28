@@ -57,6 +57,13 @@ No application code is written until Phase 0 review is approved.
 - [x] `src/bridge/bridge-server.ts` (`BridgeState`, piggybacked toggle command responses + acks).
 - [x] `rbxperf toggle`, `rbxperf bench` (3-window baseline sandwich), MCP tools (`perf_list_toggles`, `perf_set_toggle`), and Web UI **A/B Workbench** view.
 
+## Phase 4.5 — Memory Treemap, X-Ray Scopes, Ownership Split & Client/Server Twin Mode *(Implemented)*
+- [x] LibMP 1.1 memory breakdown with **4-bucket Ownership Split** (`Your Game` vs `Roblox App/Core` vs `MicroProfiler Buffer` vs `Untracked OS/Driver`).
+- [x] Per-scope X-Ray memory allocations extracted directly from `EVENT_MEM_SCOPE_STATS` (inclusive & self bytes).
+- [x] Interactive Disk-Tree Treemap with ownership filters, Android 2/3/4 GB RAM gauges, Memory Leak Diff, and Studio Asset-ID Census import.
+- [x] LibMP metadata auto-detection (`placeId`, `build`, `qualityLevel`, `graphicsMode`), human-readable session IDs, and `placeId` auto-routing.
+- [x] Topbar **`Client | Server`** twin mode switch unifying all views for both targets.
+
 ## Phase 5 — Multi-Platform Extensions *(Implemented — Hardware Verification Pending)*
 **Goal:** Extend cleanly behind `DeviceAdapter` without changing core/CLI/MCP/UI.
 - [x] **`IosAdapter`:** iPhone/iPad via `:1338` over Wi-Fi (`--adapter ios --host <ip>`) or USB `iproxy`.

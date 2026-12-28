@@ -61,6 +61,7 @@ function makeMem(overrides: Partial<MemorySnapshot>): MemorySnapshot {
       peakAllocCount: 5,
       peakAllocFrameIndex: 1,
     },
+    topAllocScopes: [],
     ...overrides,
   };
 }
@@ -139,6 +140,18 @@ describe("Memory Treemap, Leak Diff, Asset Census, and Server Mode", () => {
     expect(loaded?.assets[0]?.assetId).toBe("rbxassetid://123456");
   });
 
+  it("auto-routes a placeId to its registered Experience and Place", async () => {
+    await store.upsertExperience({ name: "Sail Me!", universeId: "10335163811" });
+    await store.upsertPlace("sail-me", {
+      name: "Lobby",
+      placeId: "124159981366805",
+    });
+
+    const match = await store.findPlaceByPlaceId("124159981366805");
+    expect(match).toEqual({ experience: "sail-me", place: "lobby" });
+    expect(await store.findPlaceByPlaceId("999999")).toBeNull();
+  });
+
   const realDump = resolve("sessions/20261227-122047_validation/captures/hitch_0001.html");
   it.skipIf(!existsSync(realDump))(
     "extracts exact non-double-counted memory counters from the real Galaxy A33 LibMP 1.1 dump",
@@ -173,6 +186,14 @@ describe("Memory Treemap, Leak Diff, Asset Census, and Server Mode", () => {
         own.observerBufferMb +
         (own.untrackedOsDriverMb ?? 0);
       expect(Math.abs(bucketSum - (mem.processUsedMb ?? 0))).toBeLessThan(0.5);
+
+      // Verify LibMP metadata auto-detection & per-scope X-Ray memory allocations
+      expect(parsed.dumpMeta?.placeId).toBe("124159981366805");
+      expect(parsed.dumpMeta?.build).toBe("client");
+      expect(mem.topAllocScopes.length).toBeGreaterThan(0);
+      const lightingScope = mem.topAllocScopes.find((s) => s.name === "lightingUploadChunk");
+      expect(lightingScope).toBeTruthy();
+      expect(lightingScope?.selfAllocBytes ?? 0).toBeGreaterThan(0);
 
       // Verify server dump import + server-60hz preset works cleanly end-to-end
       const html = await readFile(realDump, "utf8");

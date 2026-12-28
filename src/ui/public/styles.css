@@ -1087,6 +1087,17 @@ a:focus-visible {
   text-decoration: underline;
 }
 
+.mode-switch .seg-btn {
+  padding: 4px 12px;
+  font-weight: 600;
+}
+
+.mode-switch .seg-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
 /* Memory Ownership Split */
 .ownership-bar {
   display: flex;

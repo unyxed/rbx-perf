@@ -209,6 +209,14 @@ export function formatMemoryView(view: SessionMemoryView): string {
       `    - ${c.label.padEnd(32)} ${c.mb.toFixed(2).padStart(7)} MB (${c.sharePct.toFixed(1).padStart(4)}%)  [${c.group} · ${c.ownership}]`,
     );
   }
+  if (m.topAllocScopes && m.topAllocScopes.length > 0) {
+    lines.push("", "  Top allocating scopes (X-Ray self bytes):");
+    for (const s of m.topAllocScopes.slice(0, 10)) {
+      lines.push(
+        `    - ${s.name.padEnd(36)} self ${s.selfAllocMb.toFixed(2).padStart(6)} MB  (incl ${s.allocMb.toFixed(2).padStart(6)} MB, ${s.allocCount} allocs)`,
+      );
+    }
+  }
   return lines.join("\n");
 }
 

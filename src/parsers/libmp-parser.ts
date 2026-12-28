@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   AllocationSummary,
+  DumpMetadata,
   MemoryCategoryNode,
   MemoryGroupKind,
   MemoryOwnership,
@@ -11,6 +12,7 @@ import type {
   MemorySnapshot,
   ParsedDump,
   ParsedFrame,
+  ScopeAllocationMetric,
   ScopeMetric,
 } from "../core/types.js";
 import type { DumpParser, ParseOptions } from "./dump-parser.js";
@@ -29,9 +31,37 @@ const IDLE_OR_WAIT_NAMES = new Set([
   "waitforvsync",
 ]);
 
+interface LibMpLogIteratorState {
+  threadId(): number;
+  isEvent(): boolean;
+  eventType(): number;
+  isEnter(): boolean;
+  isExit(): boolean;
+  timerId(): number;
+}
+
+interface LibMpLogIterator {
+  Configure(opts: {
+    StartFrameId: number;
+    EndFrameId: number;
+    SkipGpuThreads: boolean;
+    SkipFrameBoundaries: boolean;
+  }): boolean;
+  GetState(): LibMpLogIteratorState;
+  Step(): boolean;
+  GetCurrentEntryCount(): number;
+  GetCurrentEntryPart(index: number, part: 0 | 1): number;
+  Dispose(): void;
+}
+
 interface LibMpSession {
   IsValid(): boolean;
   Dispose(): void;
+  FetchTimerIds(): number[];
+  FetchTimerDesc(id: number): { timerName?: string } | null;
+  GetFrameIdMin(): number;
+  GetFrameIdMax(): number;
+  CreateLogIterator(): LibMpLogIterator;
 }
 
 interface LibMpRuntime {
@@ -96,6 +126,8 @@ interface ViewerModel {
   threads: ViewerThread[];
   counters?: ViewerCounter[];
   captureTime?: string;
+  placeId?: number | string;
+  platformInfo?: string;
 }
 
 interface LibMpToolsModule {
@@ -487,7 +519,177 @@ function describeMemoryPath(path: string): {
   };
 }
 
-export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
+const EVENT_MEM_SCOPE_STATS = 20;
+const EVENT_DATA_MASK = 0x0003ffffffffffffn;
+const EVENT_DEPENDENT_DATA_MASK = 0x000000ffffffffffn;
+
+export function extractDumpMetadata(model: ViewerModel): DumpMetadata {
+  const rawPlaceId = model.placeId;
+  const placeId =
+    rawPlaceId !== undefined && rawPlaceId !== null && String(rawPlaceId) !== "0" && String(rawPlaceId) !== ""
+      ? String(rawPlaceId)
+      : null;
+
+  let build: DumpMetadata["build"] = null;
+  let platform: string | null = null;
+  let deviceName: string | null = null;
+  let gpuName: string | null = null;
+  let qualityLevel: string | null = null;
+  let graphicsMode: DumpMetadata["graphicsMode"] = null;
+
+  if (typeof model.platformInfo === "string" && model.platformInfo.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(model.platformInfo) as Record<string, unknown>;
+      const rawBuild = typeof parsed.Build === "string" ? parsed.Build.toLowerCase() : "";
+      if (rawBuild.includes("server")) build = "server";
+      else if (rawBuild.includes("client")) build = "client";
+
+      if (typeof parsed.Platform === "string" && parsed.Platform) platform = parsed.Platform;
+      if (typeof parsed.DeviceName === "string" && parsed.DeviceName) deviceName = parsed.DeviceName;
+      if (typeof parsed.GpuName === "string" && parsed.GpuName) gpuName = parsed.GpuName;
+      if (typeof parsed.QualityLevel === "string" && parsed.QualityLevel) {
+        const qlMatch = /^(\d+)/.exec(parsed.QualityLevel.trim());
+        qualityLevel = qlMatch ? qlMatch[1]! : parsed.QualityLevel.trim();
+        const lowerQl = parsed.QualityLevel.toLowerCase();
+        if (lowerQl.includes("manual")) graphicsMode = "manual";
+        else if (lowerQl.includes("auto")) graphicsMode = "auto";
+      }
+    } catch {
+      // Ignore malformed platformInfo JSON
+    }
+  }
+
+  return {
+    placeId,
+    build,
+    platform,
+    deviceName,
+    gpuName,
+    qualityLevel,
+    graphicsMode,
+  };
+}
+
+function extractScopeAllocations(session: LibMpSession): ScopeAllocationMetric[] {
+  const timers = new Map<number, string>();
+  for (const id of session.FetchTimerIds()) {
+    const desc = session.FetchTimerDesc(id);
+    if (desc?.timerName) timers.set(id, desc.timerName);
+  }
+
+  const iterator = session.CreateLogIterator();
+  try {
+    if (
+      !iterator.Configure({
+        StartFrameId: session.GetFrameIdMin(),
+        EndFrameId: session.GetFrameIdMax(),
+        SkipGpuThreads: true,
+        SkipFrameBoundaries: true,
+      })
+    ) {
+      return [];
+    }
+
+    const st = iterator.GetState();
+    const threadStates = new Map<
+      number,
+      {
+        stack: Array<{
+          id: number;
+          startAllocCount: number;
+          startAllocSize: number;
+          childAllocSize: number;
+        }>;
+        allocCount: number;
+        allocSize: number;
+      }
+    >();
+    const totals = new Map<
+      string,
+      { allocCount: number; allocBytes: number; selfAllocBytes: number; calls: number }
+    >();
+
+    while (iterator.Step()) {
+      const tid = st.threadId();
+      let ts = threadStates.get(tid);
+      if (!ts) {
+        ts = { stack: [], allocCount: 0, allocSize: 0 };
+        threadStates.set(tid, ts);
+      }
+
+      if (st.isEvent()) {
+        if (st.eventType() !== EVENT_MEM_SCOPE_STATS) continue;
+        const count = iterator.GetCurrentEntryCount();
+        if (count > 0) {
+          const w0 =
+            BigInt(iterator.GetCurrentEntryPart(0, 0)) |
+            (BigInt(iterator.GetCurrentEntryPart(0, 1)) << 32n);
+          const counts = w0 & EVENT_DATA_MASK;
+          ts.allocCount += Number((counts >> 24n) & 0xffffffn);
+          if (count >= 3) {
+            const w1 =
+              BigInt(iterator.GetCurrentEntryPart(1, 0)) |
+              (BigInt(iterator.GetCurrentEntryPart(1, 1)) << 32n);
+            const w2 =
+              BigInt(iterator.GetCurrentEntryPart(2, 0)) |
+              (BigInt(iterator.GetCurrentEntryPart(2, 1)) << 32n);
+            const sizes = (w1 & EVENT_DEPENDENT_DATA_MASK) | ((w2 & 0xffffffn) << 40n);
+            ts.allocSize += Number((sizes >> 32n) & 0xffffffffn);
+          }
+        }
+      } else if (st.isEnter()) {
+        ts.stack.push({
+          id: st.timerId(),
+          startAllocCount: ts.allocCount,
+          startAllocSize: ts.allocSize,
+          childAllocSize: 0,
+        });
+      } else if (st.isExit()) {
+        const id = st.timerId();
+        let match = ts.stack.length - 1;
+        while (match >= 0 && ts.stack[match]!.id !== id) match -= 1;
+        if (match < 0) continue;
+        if (match + 1 < ts.stack.length) ts.stack.length = match + 1;
+        const entry = ts.stack.pop()!;
+        const dc = Math.max(0, ts.allocCount - entry.startAllocCount);
+        const ds = Math.max(0, ts.allocSize - entry.startAllocSize);
+        const selfBytes = Math.max(0, ds - entry.childAllocSize);
+        if (ts.stack.length > 0) {
+          ts.stack[ts.stack.length - 1]!.childAllocSize += ds;
+        }
+        if (dc > 0 || ds > 0) {
+          const name = timers.get(id) ?? `#${id}`;
+          const prev = totals.get(name) ?? { allocCount: 0, allocBytes: 0, selfAllocBytes: 0, calls: 0 };
+          prev.allocCount += dc;
+          prev.allocBytes += ds;
+          prev.selfAllocBytes += selfBytes;
+          prev.calls += 1;
+          totals.set(name, prev);
+        }
+      }
+    }
+
+    return [...totals.entries()]
+      .map(([name, t]) => ({
+        name,
+        allocCount: t.allocCount,
+        allocBytes: t.allocBytes,
+        allocMb: round2(t.allocBytes / BYTES_PER_MB),
+        selfAllocBytes: t.selfAllocBytes,
+        selfAllocMb: round2(t.selfAllocBytes / BYTES_PER_MB),
+        calls: t.calls,
+      }))
+      .sort((a, b) => b.selfAllocBytes - a.selfAllocBytes || b.allocBytes - a.allocBytes)
+      .slice(0, 20);
+  } finally {
+    iterator.Dispose();
+  }
+}
+
+export function extractMemorySnapshot(
+  model: ViewerModel,
+  topAllocScopes: ScopeAllocationMetric[] = [],
+): MemorySnapshot {
   const counters = model.counters ?? [];
   const byPath = new Map<string, ViewerCounter>();
   for (const c of counters) {
@@ -605,6 +807,7 @@ export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
     ownershipSummary,
     categories,
     allocations,
+    topAllocScopes,
   };
 }
 
@@ -667,7 +870,9 @@ export class LibMpParser implements DumpParser {
         .map((f) => f.cpuWaitsForGpuMs)
         .filter((v): v is number => v !== null);
 
-      const memory = extractMemorySnapshot(model);
+      const dumpMeta = extractDumpMetadata(model);
+      const topAllocScopes = extractScopeAllocations(session);
+      const memory = extractMemorySnapshot(model, topAllocScopes);
 
       return {
         parserName: this.name,
@@ -688,6 +893,7 @@ export class LibMpParser implements DumpParser {
           frames.length === 0
             ? "LibMP opened the dump, but no complete frames were found."
             : null,
+        dumpMeta,
         memory,
       };
     } finally {

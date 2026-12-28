@@ -100,6 +100,16 @@ export interface ParsedFrame {
   labels: string[];
 }
 
+export interface DumpMetadata {
+  placeId: string | null;
+  build: "client" | "server" | null;
+  platform: string | null;
+  deviceName: string | null;
+  gpuName: string | null;
+  qualityLevel: string | null;
+  graphicsMode: "manual" | "auto" | null;
+}
+
 export interface ParsedDump {
   parserName: string;
   parserVersion: string | null;
@@ -110,6 +120,7 @@ export interface ParsedDump {
   avgGpuMs: number | null;
   avgCpuWaitsForGpuMs: number | null;
   note: string | null;
+  dumpMeta?: DumpMetadata | null;
   memory?: MemorySnapshot | null;
 }
 
@@ -135,6 +146,16 @@ export interface MemoryOwnershipSummary {
   untrackedOsDriverMb: number | null;
 }
 
+export interface ScopeAllocationMetric {
+  name: string;
+  allocCount: number;
+  allocBytes: number;
+  allocMb: number;
+  selfAllocBytes: number;
+  selfAllocMb: number;
+  calls: number;
+}
+
 export interface AllocationSummary {
   perFrameCounts: number[];
   totalAllocCount: number;
@@ -157,6 +178,7 @@ export interface MemorySnapshot {
   ownershipSummary: MemoryOwnershipSummary;
   categories: MemoryCategoryNode[];
   allocations: AllocationSummary;
+  topAllocScopes: ScopeAllocationMetric[];
 }
 
 export interface MemoryDiffRow {

@@ -1,3 +1,5 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
 import { clusterHitches } from "./hitch-clusterer.js";
@@ -26,18 +28,51 @@ export async function importMicroProfilerDump(
   html: string,
   options: ImportDumpOptions = {},
 ): Promise<CaptureResult> {
-  const role = options.role ?? "server";
+  // Parse to a temp file first so dumpMeta can auto-detect build role, placeId, and readable session name
+  const tempDir = await mkdtemp(join(tmpdir(), "rbx-perf-import-"));
+  const tempFile = join(tempDir, "dump.html");
+  await writeFile(tempFile, html, "utf8");
+  let parsed;
+  try {
+    parsed = await parserRegistry.parseBest(tempFile);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+
+  const dm = parsed.dumpMeta ?? null;
+  const role: "client" | "server" = options.role ?? dm?.build ?? "server";
+
+  let experience = options.experience;
+  let place = options.place;
+  if ((!experience || !place) && dm?.placeId) {
+    const matched = await store.findPlaceByPlaceId(dm.placeId);
+    if (matched) {
+      experience = experience ?? matched.experience;
+      place = place ?? matched.place;
+    }
+  }
+
   const now = new Date();
-  const label = options.label ?? (role === "server" ? "server-dump" : "client-dump");
-  const sessionId = generateSessionId(now, label);
+  const baseLabel =
+    options.label ??
+    (place
+      ? `${place}_${role}`
+      : dm?.placeId
+        ? `place-${dm.placeId}_${role}`
+        : `${role}-dump`);
+  const sessionId = generateSessionId(now, baseLabel);
   const tags = options.tags && options.tags.length > 0 ? options.tags : [role, "imported"];
+  const flags: Record<string, string> = { role };
+  if (dm?.placeId) flags.placeId = dm.placeId;
+  if (dm?.qualityLevel) flags.graphics = dm.qualityLevel;
+  if (dm?.graphicsMode) flags.graphicsMode = dm.graphicsMode;
 
   const meta: SessionMeta = {
     schemaVersion: SCHEMA_VERSION,
     sessionId,
     role,
-    experience: options.experience,
-    place: options.place,
+    experience,
+    place,
     startedAt: now.toISOString(),
     endedAt: now.toISOString(),
     adapter: "local-pc",
@@ -45,27 +80,25 @@ export async function importMicroProfilerDump(
     device: {
       id: role === "server" ? "roblox-server" : "imported-client",
       manufacturer: "Roblox",
-      model: role === "server" ? "Live Server Dump" : "Imported Client Dump",
+      model: dm?.deviceName ?? (role === "server" ? "Live Server Dump" : "Imported Client Dump"),
       androidVersion: null,
       ramMb: null,
       refreshRateHz: role === "server" ? 60 : null,
-      soc: null,
+      soc: dm?.gpuName ?? null,
     },
     frameSource: "imported-libmp",
     videoEnabled: false,
     estimatedVideoOffsetMs: null,
     tags,
-    flags: { role },
+    flags,
     note: options.note ?? `Imported ${role} MicroProfiler dump`,
     config: { hitchMs: role === "server" ? 25 : 45, relativeSpike: 2, cooldownMs: 4000, captureFrames: 0 },
-    parser: { name: "pending", version: null },
+    parser: { name: parsed.parserName, version: parsed.parserVersion },
   };
 
   await store.createSession(meta);
   const hitchId = "hitch_0001";
   const dumpPath = await store.saveCaptureHtml(sessionId, hitchId, html);
-  const sessionPath = (await store.resolveSessionDir(sessionId)) ?? store.sessionDir(sessionId);
-  const parsed = await parserRegistry.parseBest(join(sessionPath, dumpPath));
 
   const topScope = parsed.peakFrame?.topScopes[0];
   const signature = topScope
@@ -96,9 +129,6 @@ export async function importMicroProfilerDump(
     clusters: clusterHitches([event]),
   };
   await store.writeHitches(sessionId, hitchesDoc);
-
-  meta.parser = { name: parsed.parserName, version: parsed.parserVersion };
-  await store.writeMeta(sessionId, meta);
 
   const avgFrameMs =
     parsed.frames.length > 0
@@ -168,6 +198,6 @@ export async function importMicroProfilerDump(
     peakFrame: parsed.peakFrame,
     thermal: null,
     tags,
-    flags: { role },
+    flags,
   };
 }

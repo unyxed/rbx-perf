@@ -34,12 +34,14 @@ export function slugifyLabel(input: string): string {
 export function generateSessionId(now: Date, label?: string): string {
   const stamp = [
     now.getUTCFullYear(),
-    pad2(now.getUTCMonth() + 1),
-    pad2(now.getUTCDate()),
     "-",
+    pad2(now.getUTCMonth() + 1),
+    "-",
+    pad2(now.getUTCDate()),
+    "_",
     pad2(now.getUTCHours()),
+    "-",
     pad2(now.getUTCMinutes()),
-    pad2(now.getUTCSeconds()),
   ].join("");
   const slug = label ? slugifyLabel(label) : "capture";
   return `${stamp}_${slug}`;
@@ -344,6 +346,22 @@ export class SessionStore {
     const dir = (await this.resolveSessionDir(sessionId)) ?? this.sessionDir(sessionId);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "asset-census.json"), JSON.stringify(doc, null, 2) + "\n", "utf8");
+  }
+
+  async findPlaceByPlaceId(
+    placeId: string,
+  ): Promise<{ experience: string; place: string } | null> {
+    const target = placeId.trim();
+    if (!target || target === "0") return null;
+    const experiences = await this.listExperiences();
+    for (const exp of experiences) {
+      for (const pl of exp.places) {
+        if (pl.placeId && String(pl.placeId).trim() === target) {
+          return { experience: exp.slug, place: pl.slug };
+        }
+      }
+    }
+    return null;
   }
 
   async readAssetCensus(sessionId: string): Promise<AssetCensusDocument | null> {

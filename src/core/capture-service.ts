@@ -70,7 +70,11 @@ export async function captureOnce(
     }
   } else {
     const now = new Date();
-    sessionId = generateSessionId(now, tags[0] ?? "capture");
+    const shortModel = device.model
+      ? device.model.replace(/^SM-/i, "").toLowerCase().slice(0, 8)
+      : adapter.kind;
+    const labelParts = [options.place ?? tags[0] ?? "capture", "client", shortModel];
+    sessionId = generateSessionId(now, labelParts.join("_"));
     meta = {
       schemaVersion: SCHEMA_VERSION,
       sessionId,
@@ -167,6 +171,20 @@ export async function captureOnce(
 
     meta.parser = { name: parsed.parserName, version: parsed.parserVersion };
     meta.endedAt = dump.fetchedAt;
+    if (parsed.dumpMeta) {
+      if (parsed.dumpMeta.placeId && !meta.flags.placeId) {
+        meta.flags.placeId = parsed.dumpMeta.placeId;
+      }
+      if (parsed.dumpMeta.qualityLevel && !meta.flags.graphics) {
+        meta.flags.graphics = parsed.dumpMeta.qualityLevel;
+      }
+      if (parsed.dumpMeta.graphicsMode && !meta.flags.graphicsMode) {
+        meta.flags.graphicsMode = parsed.dumpMeta.graphicsMode;
+      }
+      if (parsed.dumpMeta.build) {
+        meta.role = parsed.dumpMeta.build;
+      }
+    }
     await store.writeMeta(sessionId, meta);
 
     const gpuValues = hitchesDoc.hitches

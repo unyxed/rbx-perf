@@ -6,13 +6,13 @@
     live: "Live Monitor",
     hitches: "Hitch Inbox",
     memory: "Memory",
-    server: "Server",
     diff: "Session Diff",
     workbench: "A/B Workbench",
   };
 
   const state = {
     theme: "dark",
+    role: "client",
     view: "experiences",
     experiences: [],
     sessions: [],
@@ -71,8 +71,31 @@
       }
       parts.push(`<span class="crumb-sep">/</span>`);
     }
-    parts.push(`<span class="crumb-current">${escapeHtml(VIEW_LABELS[state.view] || state.view)}</span>`);
+    parts.push(`<span class="crumb-current">${escapeHtml(VIEW_LABELS[state.view] || state.view)} · ${state.role === "server" ? "Server" : "Client"}</span>`);
     $("breadcrumb").innerHTML = parts.join(" ");
+  }
+
+  function setRole(role) {
+    state.role = role === "server" ? "server" : "client";
+    $("mode-switch")?.querySelectorAll("[data-role]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.role === state.role);
+    });
+    const isServer = state.role === "server";
+    $("topbar-import-server")?.classList.toggle("hidden", !isServer);
+    $("btn-capture")?.classList.toggle("hidden", isServer);
+    $("btn-watch-toggle")?.classList.toggle("hidden", isServer);
+    $("client-kpi-grid")?.classList.toggle("hidden", isServer);
+    $("server-kpi-grid")?.classList.toggle("hidden", !isServer);
+    $("mem-ram-gauges")?.classList.toggle("hidden", isServer);
+
+    state.activePreset = isServer ? "server-60hz" : "low-end-mobile";
+    if ($("preset-select")) $("preset-select").value = state.activePreset;
+    state.selectedKey = null;
+
+    populateSessionSelectors();
+    renderExperiencesView();
+    updateBreadcrumb();
+    if (isServer && state.view === "live") void refreshBridge();
   }
 
   function setView(view) {
@@ -500,11 +523,12 @@
 
   function populateSessionSelectors() {
     const scoped = state.sessions.filter((s) => {
+      if ((s.role || "client") !== state.role) return false;
       if (state.filterExp && s.experience !== state.filterExp) return false;
       if (state.filterPlace && s.place !== state.filterPlace) return false;
       return true;
     });
-    const list = scoped.length ? scoped : state.sessions;
+    const list = scoped;
     const html = list.length
       ? list
           .map(
@@ -512,7 +536,7 @@
               `<option value="${escapeHtml(s.sessionId)}">${escapeHtml(s.sessionId)} · ${escapeHtml(s.experience)}/${escapeHtml(s.place)}</option>`,
           )
           .join("")
-      : `<option value="">No sessions yet</option>`;
+      : `<option value="">No ${state.role} sessions yet</option>`;
 
     const prev = $("session-select").value;
     $("session-select").innerHTML = html;
@@ -521,24 +545,6 @@
     if ($("mem-session-select")) $("mem-session-select").innerHTML = html;
     if ($("mem-diff-base")) $("mem-diff-base").innerHTML = html;
     if ($("mem-diff-cand")) $("mem-diff-cand").innerHTML = html;
-
-    const serverSessions = state.sessions.filter((s) => s.role === "server");
-    const srvSel = $("srv-session-select");
-    if (srvSel) {
-      const prevSrv = srvSel.value;
-      srvSel.innerHTML = serverSessions.length
-        ? serverSessions
-            .map(
-              (s) =>
-                `<option value="${escapeHtml(s.sessionId)}">${escapeHtml(s.sessionId)} · ${escapeHtml(s.experience)}/${escapeHtml(s.place)}</option>`,
-            )
-            .join("")
-        : `<option value="">No server captures yet</option>`;
-      if (prevSrv && serverSessions.some((s) => s.sessionId === prevSrv)) {
-        srvSel.value = prevSrv;
-      }
-      if (srvSel.value) void loadServerSession(srvSel.value);
-    }
 
     if (prev && list.some((s) => s.sessionId === prev)) $("session-select").value = prev;
     if (list.length >= 2) {
@@ -552,6 +558,19 @@
       if ($("mem-session-select")) {
         $("mem-session-select").value = $("session-select").value;
         void loadMemory($("session-select").value);
+      }
+    } else {
+      state.currentSessionData = null;
+      renderHitchList();
+      $("audit-card")?.classList.add("hidden");
+      $("mem-ownership-empty")?.classList.remove("hidden");
+      $("mem-ownership-bar")?.classList.add("hidden");
+      $("mem-ownership-legend")?.classList.add("hidden");
+      if ($("mem-treemap")) {
+        $("mem-treemap").innerHTML = `<div class="empty-state">No ${state.role} sessions recorded yet.${state.role === "server" ? " Click Import Server .html in the top bar." : ""}</div>`;
+      }
+      if ($("mem-alloc-scopes")) {
+        $("mem-alloc-scopes").innerHTML = `<div class="empty-state">No ${state.role} allocation data yet.</div>`;
       }
     }
   }
@@ -618,13 +637,31 @@
     $("mem-instances").textContent = m.instanceCount !== null ? m.instanceCount.toLocaleString() : "—";
     $("mem-parts-sub").textContent = `Parts: ${m.partCount !== null ? m.partCount.toLocaleString() : "—"}`;
 
-    // 4-bucket ownership split bar
-    const own = m.ownershipSummary;
+    // 4-bucket ownership split bar (with client-side fallback if an older server omits ownershipSummary)
+    let own = m.ownershipSummary;
+    if (!own && Array.isArray(m.categories) && m.categories.length > 0) {
+      const gameControllableMb = m.categories
+        .filter((c) => c.ownership === "game")
+        .reduce((sum, c) => sum + (c.mb || 0), 0);
+      const robloxTrackedMb = m.categories
+        .filter((c) => c.ownership !== "game")
+        .reduce((sum, c) => sum + (c.mb || 0), 0);
+      const observerBufferMb = m.microprofilerBufferMb ?? 0;
+      const untrackedOsDriverMb =
+        m.processUsedMb !== null
+          ? Math.max(0, m.processUsedMb - (gameControllableMb + robloxTrackedMb + observerBufferMb))
+          : null;
+      own = { gameControllableMb, robloxTrackedMb, observerBufferMb, untrackedOsDriverMb };
+    }
+    const emptyEl = $("mem-ownership-empty");
     const barEl = $("mem-ownership-bar");
     const legEl = $("mem-ownership-legend");
     const procEl = $("mem-process-total");
     if (procEl) procEl.textContent = `Process Used: ${m.processUsedMb !== null ? `${m.processUsedMb.toFixed(1)} MB` : "—"}`;
     if (own && barEl && legEl) {
+      emptyEl?.classList.add("hidden");
+      barEl.classList.remove("hidden");
+      legEl.classList.remove("hidden");
       const osMb = own.untrackedOsDriverMb ?? 0;
       const total = Math.max(1, own.gameControllableMb + own.robloxTrackedMb + own.observerBufferMb + osMb);
       const pct = (v) => ((v / total) * 100).toFixed(1);
@@ -652,6 +689,56 @@
           </div>`,
         )
         .join("");
+    } else if (emptyEl && barEl && legEl) {
+      emptyEl.classList.remove("hidden");
+      barEl.classList.add("hidden");
+      legEl.classList.add("hidden");
+    }
+
+    // Per-scope X-Ray memory allocations
+    const allocScopesEl = $("mem-alloc-scopes");
+    const allocScopes = m.topAllocScopes || [];
+    if (allocScopesEl) {
+      if (!allocScopes.length) {
+        allocScopesEl.innerHTML = `<div class="empty-state">No per-scope allocation events (EVENT_MEM_SCOPE_STATS) recorded in this dump.</div>`;
+      } else {
+        const maxSelf = Math.max(...allocScopes.map((s) => s.selfAllocBytes || s.allocBytes), 1);
+        allocScopesEl.innerHTML = allocScopes
+          .slice(0, 12)
+          .map((s) => {
+            const valBytes = s.selfAllocBytes || s.allocBytes;
+            const pct = Math.max(3, Math.round((valBytes / maxSelf) * 100));
+            const kb = state.scopeKnowledge[s.name];
+            const popover = kb
+              ? `<div class="scope-popover" role="tooltip">
+                  <div class="pill" style="margin-bottom:5px;">${escapeHtml(kb.category)}</div>
+                  <div>${escapeHtml(kb.summary)}</div>
+                  <div class="muted small" style="margin-top:5px;"><strong>Check first:</strong> ${escapeHtml(kb.checkFirst)}</div>
+                  <a href="${escapeHtml(kb.docsUrl)}" target="_blank" rel="noopener">Open Roblox Docs ↗</a>
+                </div>`
+              : "";
+            return `
+              <div class="scope-row">
+                <div class="scope-name-wrap">
+                  <button class="scope-trigger" type="button">${escapeHtml(s.name)}</button>
+                  ${popover}
+                </div>
+                <div class="scope-track"><div class="scope-fill" style="width:${pct}%; background:var(--status-warn);"></div></div>
+                <span class="mono align-right small">${s.selfAllocMb.toFixed(2)} MB · ${s.allocCount}</span>
+              </div>`;
+          })
+          .join("");
+        allocScopesEl.querySelectorAll(".scope-trigger").forEach((trigger) => {
+          trigger.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const wrap = trigger.closest(".scope-name-wrap");
+            if (!wrap) return;
+            const wasPinned = wrap.classList.contains("pinned");
+            document.querySelectorAll(".scope-name-wrap.pinned").forEach((el) => el.classList.remove("pinned"));
+            if (!wasPinned) wrap.classList.add("pinned");
+          });
+        });
+      }
     }
 
     // Phone RAM gauges
@@ -1255,15 +1342,8 @@
       renderMemoryTreemap();
     });
   });
-  $("srv-session-select")?.addEventListener("change", (e) => {
-    void loadServerSession(e.target.value);
-  });
-  $("btn-srv-open-memory")?.addEventListener("click", () => {
-    const sid = $("btn-srv-open-memory").dataset.sessionId;
-    if (!sid) return;
-    setView("memory");
-    $("mem-session-select").value = sid;
-    void loadMemory(sid);
+  $("mode-switch")?.querySelectorAll("[data-role]").forEach((btn) => {
+    btn.addEventListener("click", () => setRole(btn.dataset.role));
   });
   $("btn-mem-diff").addEventListener("click", async () => {
     const b = $("mem-diff-base").value;
@@ -1295,10 +1375,11 @@
     });
     if (res.ok) {
       const out = await res.json();
+      setRole(out.flags?.role === "client" ? "client" : "server");
       await refreshAll();
-      setView("server");
-      if ($("srv-session-select")) $("srv-session-select").value = out.sessionId;
-      await loadServerSession(out.sessionId);
+      setView("memory");
+      if ($("mem-session-select")) $("mem-session-select").value = out.sessionId;
+      await loadMemory(out.sessionId);
     }
     e.target.value = "";
   });
@@ -1486,6 +1567,6 @@
   });
 
   setInterval(() => {
-    if (state.view === "workbench" || state.view === "server") void refreshBridge();
+    if (state.view === "workbench" || (state.view === "live" && state.role === "server")) void refreshBridge();
   }, 2500);
 })();
