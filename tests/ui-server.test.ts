@@ -14,10 +14,25 @@ const stubAdapter: DeviceAdapter = {
   kind: "android-usb",
   async listDevices() { return []; },
   async runDoctorChecks() { return []; },
-  async connect() { throw new Error("stub"); },
+  async connect() {
+    return {
+      id: "D1",
+      state: "device",
+      manufacturer: "samsung",
+      model: "SM-A336E",
+      androidVersion: "16",
+      ramMb: 7399,
+      refreshRateHz: 90,
+      soc: "s5e8825",
+    };
+  },
   async disconnect() {},
-  async sampleFrameStats() { return null; },
-  async sampleThermals() { return null; },
+  async sampleFrameStats() {
+    return { tMs: 0, fps: 42.5, frameMsAvg: 23.5, frameMsMax: 31.2, jank: 0, bigJank: 0, source: "stub" };
+  },
+  async sampleThermals() {
+    return { tMs: 0, batteryTempC: 31.4, batteryPct: 80, charging: false, cpuFreqMhz: [2000, 2288] };
+  },
   async fetchMicroProfilerDump() { throw new Error("stub"); },
 };
 
@@ -213,5 +228,18 @@ describe("UI server", () => {
 
     const delPreset = await fetch(`${baseUrl}/api/presets/test-preset`, { method: "DELETE" });
     expect(delPreset.status).toBe(200);
+  });
+
+  it("serves /api/live/sample with frame and thermal preview metrics", async () => {
+    const res = await fetch(`${baseUrl}/api/live/sample`);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      watching: boolean;
+      frame: { fps: number; frameMsMax: number } | null;
+      thermal: { batteryTempC: number; cpuFreqMhz: number[] } | null;
+    };
+    expect(json.watching).toBe(false);
+    expect(json.frame?.fps).toBe(42.5);
+    expect(json.thermal?.batteryTempC).toBe(31.4);
   });
 });

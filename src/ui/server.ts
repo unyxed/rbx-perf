@@ -96,6 +96,7 @@ export function createUiServer(deps: UiDeps): Server {
   const presetStore = deps.presetStore ?? new PresetStore(deps.store.rootDir);
 
   let activeWatch: { controller: WatchController; sessionId: string } | null = null;
+  let livePreviewConnected = false;
   const sseClients = new Set<ServerResponse>();
 
   const broadcast = (event: WatchEvent) => {
@@ -494,6 +495,7 @@ export function createUiServer(deps: UiDeps): Server {
           sendJson(res, 200, { ok: true, queuedInWatch: activeWatch.sessionId });
           return;
         }
+        livePreviewConnected = false;
         const body = await readBodyJson(req);
         const frames = typeof body.frames === "number" ? body.frames : 60;
         const flags: Record<string, string> = {};
@@ -542,6 +544,7 @@ export function createUiServer(deps: UiDeps): Server {
         const toggleValue = body.toggleValue as boolean | string | number | undefined;
         let previousValue: boolean | string | number | undefined;
 
+        livePreviewConnected = false;
         await deps.adapter.connect({ fix: true });
         try {
           const report = await runBenchmarkSandwich(deps.adapter, {
@@ -566,6 +569,34 @@ export function createUiServer(deps: UiDeps): Server {
         return;
       }
 
+      // API: live preview sample (zero-cost polling when Live Monitor is open before Start Watch)
+      if (method === "GET" && pathname === "/api/live/sample") {
+        if (activeWatch) {
+          sendJson(res, 200, { watching: true, frame: null, thermal: null });
+          return;
+        }
+        try {
+          if (!livePreviewConnected) {
+            await deps.adapter.connect({ fix: false });
+            livePreviewConnected = true;
+          }
+          const [frame, thermal] = await Promise.all([
+            deps.adapter.sampleFrameStats(),
+            deps.adapter.sampleThermals(),
+          ]);
+          sendJson(res, 200, { watching: false, frame, thermal });
+        } catch (err) {
+          livePreviewConnected = false;
+          sendJson(res, 200, {
+            watching: false,
+            frame: null,
+            thermal: null,
+            error: (err as Error).message,
+          });
+        }
+        return;
+      }
+
       // API: watch start/stop/status/events
       if (method === "GET" && pathname === "/api/watch/status") {
         sendJson(res, 200, { running: activeWatch !== null, sessionId: activeWatch?.sessionId ?? null });
@@ -576,6 +607,7 @@ export function createUiServer(deps: UiDeps): Server {
           sendJson(res, 409, { error: "A watch session is already running.", sessionId: activeWatch.sessionId });
           return;
         }
+        livePreviewConnected = false;
         const body = await readBodyJson(req);
         const flags: Record<string, string> = {};
         if (typeof body.graphics === "string" && body.graphics) flags.graphics = body.graphics;

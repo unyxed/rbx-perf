@@ -109,6 +109,9 @@
       sec.classList.toggle("active", sec.id === `view-${view}`);
     });
     updateBreadcrumb();
+    if (view === "live" && state.role === "client" && !state.watching) {
+      void pollLivePreview();
+    }
   }
 
   function openModal(id) {
@@ -1180,6 +1183,72 @@
     };
   }
 
+  function renderFrameSample(s) {
+    if (!s) return;
+    $("kpi-fps").textContent = s.fps !== null ? s.fps.toFixed(1) : "—";
+    $("kpi-framems").textContent = s.frameMsMax !== null ? `${s.frameMsMax.toFixed(1)} ms` : "—";
+    state.framePoints.push(s.frameMsMax || s.frameMsAvg || 0);
+    if (state.framePoints.length > 60) state.framePoints.shift();
+    $("chart-framems-readout").textContent = `Latest: ${(s.frameMsMax || 0).toFixed(1)} ms`;
+    drawSparkline("chart-framems", state.framePoints, {
+      min: 0,
+      minTop: 60,
+      guides: [16.7, 33.3],
+      color: "var(--accent)",
+      fill: "var(--accent-fill)",
+    });
+  }
+
+  function renderThermalSample(s) {
+    if (!s) return;
+    const validFreqs = Array.isArray(s.cpuFreqMhz)
+      ? s.cpuFreqMhz.filter((f) => typeof f === "number" && f > 0)
+      : [];
+    const peakGhz = validFreqs.length > 0 ? `${(Math.max(...validFreqs) / 1000).toFixed(2)} GHz` : null;
+    if (s.batteryTempC !== null) {
+      $("kpi-temp").textContent = `${s.batteryTempC.toFixed(1)}°C`;
+      const stateText = s.batteryTempC >= 42 ? "Throttling risk" : s.batteryTempC >= 38 ? "Warm" : "Cool";
+      $("kpi-temp-sub").textContent = peakGhz ? `${stateText} · ${peakGhz}` : stateText;
+      state.tempPoints.push(s.batteryTempC);
+      if (state.tempPoints.length > 60) state.tempPoints.shift();
+      $("chart-temp-readout").textContent = `Latest: ${s.batteryTempC.toFixed(1)}°C${peakGhz ? ` · CPU ${peakGhz}` : ""}`;
+      drawSparkline("chart-temp", state.tempPoints, {
+        min: 20,
+        minTop: 48,
+        guides: [38, 42],
+        color: s.batteryTempC >= 38 ? "var(--status-warn)" : "var(--status-pass)",
+        fill: s.batteryTempC >= 38 ? "var(--status-warn-fill)" : "var(--accent-fill)",
+      });
+    } else if (peakGhz) {
+      $("kpi-temp-sub").textContent = `CPU ${peakGhz}`;
+    }
+  }
+
+  let livePreviewInFlight = false;
+  async function pollLivePreview() {
+    if (livePreviewInFlight || state.view !== "live" || state.role !== "client" || state.watching) {
+      return;
+    }
+    livePreviewInFlight = true;
+    try {
+      const res = await fetch("/api/live/sample");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.watching) return;
+      if (data.frame) renderFrameSample(data.frame);
+      if (data.thermal) renderThermalSample(data.thermal);
+      if (data.frame || data.thermal) {
+        $("watch-state-label").textContent = "Live Preview (click Start Watch to record hitches & clips)";
+      } else if (data.error) {
+        $("watch-state-label").textContent = `Preview unavailable: ${data.error}`;
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      livePreviewInFlight = false;
+    }
+  }
+
   function connectWatchEvents() {
     const es = new EventSource("/api/watch/events");
     es.onmessage = (msg) => {
@@ -1194,35 +1263,9 @@
         $("watch-state-label").textContent = `Watching ${ev.sessionId}`;
         appendLog(`Watch started: ${ev.sessionId} (video=${ev.videoEnabled ? "on" : "off"})`, "pass");
       } else if (ev.type === "frame") {
-        const s = ev.sample;
-        $("kpi-fps").textContent = s.fps !== null ? s.fps.toFixed(1) : "—";
-        $("kpi-framems").textContent = s.frameMsMax !== null ? `${s.frameMsMax.toFixed(1)} ms` : "—";
-        state.framePoints.push(s.frameMsMax || s.frameMsAvg || 0);
-        if (state.framePoints.length > 60) state.framePoints.shift();
-        $("chart-framems-readout").textContent = `Latest: ${(s.frameMsMax || 0).toFixed(1)} ms`;
-        drawSparkline("chart-framems", state.framePoints, {
-          min: 0,
-          minTop: 60,
-          guides: [16.7, 33.3],
-          color: "var(--accent)",
-          fill: "var(--accent-fill)",
-        });
+        renderFrameSample(ev.sample);
       } else if (ev.type === "thermal") {
-        const s = ev.sample;
-        if (s.batteryTempC !== null) {
-          $("kpi-temp").textContent = `${s.batteryTempC.toFixed(1)}°C`;
-          $("kpi-temp-sub").textContent = s.batteryTempC >= 42 ? "Throttling risk" : s.batteryTempC >= 38 ? "Warm" : "Cool";
-          state.tempPoints.push(s.batteryTempC);
-          if (state.tempPoints.length > 60) state.tempPoints.shift();
-          $("chart-temp-readout").textContent = `Latest: ${s.batteryTempC.toFixed(1)}°C`;
-          drawSparkline("chart-temp", state.tempPoints, {
-            min: 20,
-            minTop: 48,
-            guides: [38, 42],
-            color: s.batteryTempC >= 38 ? "var(--status-warn)" : "var(--status-pass)",
-            fill: s.batteryTempC >= 38 ? "var(--status-warn-fill)" : "var(--accent-fill)",
-          });
-        }
+        renderThermalSample(ev.sample);
       } else if (ev.type === "hitch_captured") {
         state.hitchesCaptured += 1;
         $("kpi-hitches").textContent = String(state.hitchesCaptured);
@@ -1474,7 +1517,10 @@
         body: JSON.stringify(getRunConfig()),
       });
       const out = await res.json();
-      if (!res.ok) appendLog(`Could not start watch: ${out.error}`, "fail");
+      if (!res.ok) {
+        $("watch-state-label").textContent = "Idle";
+        appendLog(`Could not start watch: ${out.error}`, "fail");
+      }
     }
   });
 
@@ -1565,6 +1611,10 @@
       <ul>${(report.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
     `;
   });
+
+  setInterval(() => {
+    if (state.view === "live" && state.role === "client" && !state.watching) void pollLivePreview();
+  }, 1500);
 
   setInterval(() => {
     if (state.view === "workbench" || (state.view === "live" && state.role === "server")) void refreshBridge();
