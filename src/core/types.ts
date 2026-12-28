@@ -110,6 +110,84 @@ export interface ParsedDump {
   avgGpuMs: number | null;
   avgCpuWaitsForGpuMs: number | null;
   note: string | null;
+  memory?: MemorySnapshot | null;
+}
+
+export type MemoryGroupKind = "gpu" | "scripts" | "engine";
+
+export interface MemoryCategoryNode {
+  path: string;
+  label: string;
+  group: MemoryGroupKind;
+  bytes: number;
+  mb: number;
+  sharePct: number;
+  description: string;
+  checkFirst: string;
+}
+
+export interface AllocationSummary {
+  perFrameCounts: number[];
+  totalAllocCount: number;
+  peakAllocCount: number;
+  peakAllocFrameIndex: number | null;
+}
+
+export interface MemorySnapshot {
+  capturedAt: string | null;
+  processUsedMb: number | null;
+  processFreeMb: number | null;
+  microprofilerBufferMb: number | null;
+  gameAppEstimatedMb: number | null;
+  gpuTotalMb: number | null;
+  cpuTrackedMb: number | null;
+  experienceScriptMb: number | null;
+  coreScriptMb: number | null;
+  instanceCount: number | null;
+  partCount: number | null;
+  categories: MemoryCategoryNode[];
+  allocations: AllocationSummary;
+}
+
+export interface MemoryDiffRow {
+  path: string;
+  label: string;
+  baselineMb: number;
+  candidateMb: number;
+  deltaMb: number;
+  deltaPct: number | null;
+}
+
+export interface MemoryDiffReport {
+  schemaVersion: string;
+  baselineId: string;
+  candidateId: string;
+  verdict: "LEAK_SUSPECTED" | "GROWTH" | "IMPROVED" | "STABLE";
+  reasons: string[];
+  deltas: {
+    processUsedMb: number | null;
+    gpuTotalMb: number | null;
+    experienceScriptMb: number | null;
+    instanceCount: number | null;
+    partCount: number | null;
+  };
+  categoryChanges: MemoryDiffRow[];
+}
+
+export interface AssetCensusEntry {
+  assetId: string;
+  kind: "texture" | "mesh" | "sound" | "animation" | "script";
+  count: number;
+  samplePath: string;
+  estimatedMb?: number | null;
+}
+
+export interface AssetCensusDocument {
+  schemaVersion: string;
+  source: "studio-scene-analysis" | "studio-command-bar";
+  note: string;
+  capturedAt: string;
+  assets: AssetCensusEntry[];
 }
 
 export interface HitchEvent {
@@ -198,6 +276,7 @@ export interface ExperienceSummaryView {
 export interface SessionMeta {
   schemaVersion: string;
   sessionId: string;
+  role?: "client" | "server";
   experience?: string;
   place?: string;
   startedAt: string;
@@ -295,6 +374,7 @@ export type TimelineEntry =
 
 export interface SessionListEntry {
   sessionId: string;
+  role: "client" | "server";
   experience: string;
   place: string;
   startedAt: string;
@@ -426,8 +506,13 @@ export interface BridgeClientStats {
   renderGpuMs?: number | null;
   memoryMb?: number | null;
   dataReceiveKbps?: number | null;
+  dataSendKbps?: number | null;
   graphicsQuality?: number | null;
   phase?: string | null;
+  serverHeartbeatHz?: number | null;
+  physicsFps?: number | null;
+  serverMemoryMb?: number | null;
+  playerCount?: number | null;
 }
 
 export interface BridgeHeartbeatPayload {

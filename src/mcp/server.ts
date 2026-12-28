@@ -7,6 +7,7 @@ import { analyzeSession } from "../core/analyze-service.js";
 import { auditSession } from "../core/audit-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { diffSessionMemory, getSessionMemory } from "../core/memory-service.js";
 import { PresetStore } from "../core/presets.js";
 import type { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION, type SessionSummary } from "../core/types.js";
@@ -319,6 +320,44 @@ export function createMcpServer(deps: McpDeps): McpServer {
         const chosen = await presetStore.getPreset(preset);
         const report = await auditSession(deps.store, sessionId, chosen);
         return asTextResult(report);
+      } catch (err) {
+        return asTextResult({ ok: false, error: (err as Error).message }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "perf_memory",
+    {
+      description:
+        "Inspect exact LibMP 1.1 on-device memory counters (GPU, Luau heap, instances, MicroProfiler buffer), Android RAM gauges, and X-Ray allocation counts.",
+      inputSchema: {
+        sessionId: z.string(),
+      },
+    },
+    async ({ sessionId }) => {
+      try {
+        return asTextResult(await getSessionMemory(deps.store, deps.parserRegistry, sessionId));
+      } catch (err) {
+        return asTextResult({ ok: false, error: (err as Error).message }, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "perf_memory_diff",
+    {
+      description: "Compare memory snapshots across two sessions to detect memory leaks or regressions.",
+      inputSchema: {
+        baselineId: z.string(),
+        candidateId: z.string(),
+      },
+    },
+    async ({ baselineId, candidateId }) => {
+      try {
+        return asTextResult(
+          await diffSessionMemory(deps.store, deps.parserRegistry, baselineId, candidateId),
+        );
       } catch (err) {
         return asTextResult({ ok: false, error: (err as Error).message }, true);
       }

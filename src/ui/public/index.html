@@ -30,6 +30,10 @@
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11M2.5 8h7M2.5 12.5h11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></svg>
           <span>Hitch Inbox</span>
         </button>
+        <button class="nav-item" data-view="memory" role="tab" aria-selected="false">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="10.5" y="2" width="3.5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="2" y="10.5" width="12" height="3.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+          <span>Memory &amp; Server</span>
+        </button>
         <button class="nav-item" data-view="diff" role="tab" aria-selected="false">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5v11M11 2.5v11M2.5 5.5h5M8.5 10.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Session Diff</span>
@@ -288,7 +292,92 @@
           </div>
         </section>
 
-        <!-- VIEW 4: SESSION DIFF -->
+        <!-- VIEW 4: MEMORY & SERVER -->
+        <section id="view-memory" class="view">
+          <div class="view-header">
+            <div>
+              <h1 class="page-title">Memory Treemap &amp; Server Mode</h1>
+              <p class="page-sub">Exact on-device LibMP 1.1 memory breakdown, X-Ray allocation activity, leak diffs, and server dump import.</p>
+            </div>
+            <div class="toolbar-group">
+              <label class="btn btn-secondary" for="input-import-server-dump">Import Server .html</label>
+              <input id="input-import-server-dump" type="file" accept=".html" class="hidden" />
+            </div>
+          </div>
+
+          <div class="panel inbox-toolbar">
+            <div class="toolbar-group">
+              <label class="label" for="mem-session-select">Session</label>
+              <select id="mem-session-select" class="select wide"></select>
+            </div>
+            <div class="toolbar-group">
+              <span class="pill" id="mem-role-pill">CLIENT</span>
+              <span class="pill" id="mem-observer-pill">MP Buffer: —</span>
+            </div>
+          </div>
+
+          <div id="mem-kpis" class="kpi-grid">
+            <div class="panel kpi"><span class="label">Est. Game + App RAM</span><span class="kpi-value" id="mem-game-mb">—</span><span class="kpi-sub">Excludes MicroProfiler buffer</span></div>
+            <div class="panel kpi"><span class="label">GPU Total</span><span class="kpi-value" id="mem-gpu-mb">—</span><span class="kpi-sub">Real mobile VRAM</span></div>
+            <div class="panel kpi"><span class="label">Experience Luau Heap</span><span class="kpi-value" id="mem-script-mb">—</span><span class="kpi-sub" id="mem-core-sub">Core: —</span></div>
+            <div class="panel kpi"><span class="label">Instances / Parts</span><span class="kpi-value" id="mem-instances">—</span><span class="kpi-sub" id="mem-parts-sub">Parts: —</span></div>
+          </div>
+
+          <div id="mem-ram-gauges" class="panel"></div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="section-title">Memory Treemap (Disk-Tree View)</span>
+              <div class="toolbar-group">
+                <span class="pill mem-tag-gpu">GPU</span>
+                <span class="pill mem-tag-scripts">Scripts</span>
+                <span class="pill mem-tag-engine">Engine</span>
+              </div>
+            </div>
+            <div id="mem-treemap" class="treemap">
+              <div class="empty-state">Select a session with a LibMP 1.1 capture to inspect its memory treemap.</div>
+            </div>
+            <div id="mem-detail-bar" class="mem-detail-bar hidden"></div>
+          </div>
+
+          <div class="chart-grid">
+            <div class="panel">
+              <div class="panel-header">
+                <span class="section-title">X-Ray Allocation Activity</span>
+                <span class="muted small">Viewer: press <code>X</code> (X-Ray) · <code>C</code> (Count/Bytes)</span>
+              </div>
+              <p class="muted small" style="margin:0 0 8px;">Brighter/taller bars mark frames with more memory allocations. MicroProfiler's X-Ray mode shades heavy-allocation scopes lighter gray.</p>
+              <svg id="chart-allocs" class="sparkline" viewBox="0 0 600 150" preserveAspectRatio="none"></svg>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="section-title">Memory Leak Diff</span>
+                <button id="btn-mem-diff" class="btn btn-secondary" type="button">Compare</button>
+              </div>
+              <div class="toolbar-group" style="margin-bottom:8px;">
+                <select id="mem-diff-base" class="select"></select>
+                <span class="muted">→</span>
+                <select id="mem-diff-cand" class="select"></select>
+              </div>
+              <div id="mem-diff-result" class="muted small">Select two captures (e.g. start vs 10 min later) to detect monotonic growth or leaks.</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <span class="section-title">Per-Asset-ID Census (Studio Reference)</span>
+                <span class="muted small"> — import output from <code>luau/StudioAssetCensus.luau</code>. Mobile streams/compresses 3D textures smaller than PC.</span>
+              </div>
+              <label class="btn btn-secondary" for="input-import-assets">Import Census .json</label>
+              <input id="input-import-assets" type="file" accept=".json" class="hidden" />
+            </div>
+            <div id="mem-assets-list" class="muted small">No Studio asset-ID census attached to this session yet.</div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: SESSION DIFF -->
         <section id="view-diff" class="view">
           <div class="panel diff-controls">
             <div class="toolbar-group">

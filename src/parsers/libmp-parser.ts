@@ -2,7 +2,15 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ParsedDump, ParsedFrame, ScopeMetric } from "../core/types.js";
+import type {
+  AllocationSummary,
+  MemoryCategoryNode,
+  MemoryGroupKind,
+  MemorySnapshot,
+  ParsedDump,
+  ParsedFrame,
+  ScopeMetric,
+} from "../core/types.js";
 import type { DumpParser, ParseOptions } from "./dump-parser.js";
 
 const LOG_LEAVE = 0;
@@ -68,6 +76,13 @@ interface ViewerFrame {
   tl: string[][];
 }
 
+interface ViewerCounter {
+  name?: string;
+  path?: string;
+  value?: number;
+  history?: number[];
+}
+
 interface ViewerModel {
   global: {
     tickToMsCpu: number;
@@ -77,6 +92,8 @@ interface ViewerModel {
   timers: ViewerTimer[];
   groups: ViewerGroup[];
   threads: ViewerThread[];
+  counters?: ViewerCounter[];
+  captureTime?: string;
 }
 
 interface LibMpToolsModule {
@@ -229,6 +246,317 @@ function extractFrameMetrics(
   };
 }
 
+const BYTES_PER_MB = 1024 * 1024;
+
+function bytesToMb(bytes: number | null | undefined): number | null {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null;
+  return round2(bytes / BYTES_PER_MB);
+}
+
+const MEMORY_LABELS: Array<{
+  pattern: RegExp;
+  label: string;
+  group: MemoryGroupKind;
+  description: string;
+  checkFirst: string;
+}> = [
+  {
+    pattern: /^memorygpu\/render\/texture\/asset$/,
+    label: "3D Asset Textures",
+    group: "gpu",
+    description: "Streamed GPU VRAM for SurfaceAppearances, Decals, MeshPart textures, and UI images.",
+    checkFirst: "Reduce unique textures, keep UI images at displayed size (UI is not streamed), and prefer 512² maps.",
+  },
+  {
+    pattern: /^memorygpu\/render\/gpu_geom_mgr$/,
+    label: "Mesh & Geometry Buffers",
+    group: "gpu",
+    description: "GPU vertex/index buffers for MeshParts, Unions, and BaseParts.",
+    checkFirst: "Reuse shared MeshIds so Roblox instances them; simplify high-triangle unions.",
+  },
+  {
+    pattern: /^memorygpu\/render\/texture\/composit$/,
+    label: "Composite / Avatar Textures",
+    group: "gpu",
+    description: "Runtime-composited textures for characters, clothing, and layered rigs.",
+    checkFirst: "Reduce simultaneous unique character rigs or use simpler NPC textures.",
+  },
+  {
+    pattern: /^memorygpu\/render\/shadowmap$/,
+    label: "Shadow Maps",
+    group: "gpu",
+    description: "GPU render targets allocated for shadow mapping.",
+    checkFirst: "Disable GlobalShadows on low-end presets or limit shadow-casting lights/parts.",
+  },
+  {
+    pattern: /^memorygpu\/render\/swapchain$/,
+    label: "Swapchain Framebuffers",
+    group: "gpu",
+    description: "Display back-buffers allocated by the mobile GPU driver.",
+    checkFirst: "Baseline display overhead proportional to screen resolution.",
+  },
+  {
+    pattern: /^memorygpu\/render\/fonts$/,
+    label: "Font Atlases (GPU)",
+    group: "gpu",
+    description: "Rasterized glyph atlases uploaded to GPU memory.",
+    checkFirst: "Limit the number of distinct custom font families used in UI.",
+  },
+  {
+    pattern: /^memorygpu\/render\/envmap$/,
+    label: "Environment / Reflection Map",
+    group: "gpu",
+    description: "Cubemap reflections used for PBR materials and EnvironmentSpecularScale.",
+    checkFirst: "Lower reflection intensity/detail if GPU memory is tight.",
+  },
+  {
+    pattern: /^memorygpu\/render\/system$/,
+    label: "Render System Buffers",
+    group: "gpu",
+    description: "Internal GPU shader/pipeline state and render bookkeeping buffers.",
+    checkFirst: "Scales with active materials, shaders, and draw-call complexity.",
+  },
+  {
+    pattern: /^memorygpu\/render\/target$/,
+    label: "Render Targets",
+    group: "gpu",
+    description: "Offscreen post-FX and scene rendering targets.",
+    checkFirst: "Post-processing effects (Bloom, DepthOfField, Blur) increase target memory.",
+  },
+  {
+    pattern: /^memorygpu\/render\/perform\/terrain\/texture$/,
+    label: "Terrain Textures",
+    group: "gpu",
+    description: "GPU texture arrays for Roblox Terrain materials.",
+    checkFirst: "Reduce distinct Terrain materials where possible.",
+  },
+  {
+    pattern: /^memorygpu\/render\/perform\/terrain\/mesh$/,
+    label: "Terrain Meshes",
+    group: "gpu",
+    description: "GPU geometry buffers for loaded Terrain chunks.",
+    checkFirst: "Enable StreamingEnabled and reduce Terrain voxel complexity.",
+  },
+  {
+    pattern: /^memorygpu\/render\/texture\/local$/,
+    label: "Local / Procedural Textures",
+    group: "gpu",
+    description: "Locally generated or EditableImage textures in GPU memory.",
+    checkFirst: "Destroy unused EditableImages and keep dimensions minimal.",
+  },
+  {
+    pattern: /^memorygpu\/render\/particles$/,
+    label: "Particles (GPU)",
+    group: "gpu",
+    description: "GPU buffers for ParticleEmitters, Beams, and Trails.",
+    checkFirst: "Lower emitter rates/lifetimes and cull distant ambient effects.",
+  },
+  {
+    pattern: /^memorygpu\/render\/lightgrid$/,
+    label: "Light Grid",
+    group: "gpu",
+    description: "3D voxel lighting grid stored on GPU.",
+    checkFirst: "Limit dynamic Light ranges and counts.",
+  },
+  {
+    pattern: /^memorygpu\/render\/peffects$/,
+    label: "Post-Processing Effects",
+    group: "gpu",
+    description: "Buffers for SunRays, Bloom, ColorCorrection, and DepthOfField.",
+    checkFirst: "Turn off optional post-FX on low-end mobile quality tiers.",
+  },
+  {
+    pattern: /^script\/experience\/default\/total_bytes$/,
+    label: "Your Experience Luau Heap",
+    group: "scripts",
+    description: "Memory allocated by your game's scripts (tables, closures, strings, buffers).",
+    checkFirst: "Growing steadily over time = leak (disconnect connections, clear player tables on leave).",
+  },
+  {
+    pattern: /^script\/experience\/core\/total_bytes$/,
+    label: "Roblox Core Scripts (Experience)",
+    group: "scripts",
+    description: "Roblox's built-in CoreScripts running inside the experience VM.",
+    checkFirst: "Mostly fixed engine baseline — compare deltas rather than absolute value.",
+  },
+  {
+    pattern: /^script\/app\/core\/total_bytes$/,
+    label: "Roblox App Shell (Luau)",
+    group: "scripts",
+    description: "LuaApp / universal menu UI memory managed by the Roblox client.",
+    checkFirst: "Fixed Roblox client overhead — not controlled by your experience.",
+  },
+  {
+    pattern: /^memory\/gui\/FontData$/,
+    label: "Font Data (CPU)",
+    group: "engine",
+    description: "Raw font files cached in CPU memory.",
+    checkFirst: "Reduce distinct font assets loaded at once.",
+  },
+  {
+    pattern: /^memory\/default$/,
+    label: "Engine Default Pool",
+    group: "engine",
+    description: "General C++ engine allocations without a narrower memory category.",
+    checkFirst: "Watch monotonic growth across 10-minute diffs.",
+  },
+  {
+    pattern: /^memory\/instance\/signal$/,
+    label: "Instance Signal Connections",
+    group: "engine",
+    description: "Memory held by RBXScriptConnection / Signal listeners.",
+    checkFirst: "Rising counts point to leaked :Connect() handlers not disconnected on Destroy/leave.",
+  },
+  {
+    pattern: /^memory\/openssl$/,
+    label: "TLS / OpenSSL",
+    group: "engine",
+    description: "Network encryption buffers.",
+    checkFirst: "Normal networking baseline.",
+  },
+];
+
+// Exclude parent rollups, duplicate Vulkan allocators, and non-memory metrics so treemap never double-counts.
+const EXCLUDED_MEMORY_PATHS = new Set([
+  "memory/total",
+  "memorygpu/total",
+  "memorygpu/vulkan/deviceMemory",
+  "memorygpu/vulkan/pages",
+  "memorygpu/vulkan/pagesUsed",
+  "microprofiler/memory_used_bytes",
+  "memory/telemetry",
+  "memory/profiler",
+]);
+
+function describeMemoryPath(path: string): {
+  label: string;
+  group: MemoryGroupKind;
+  description: string;
+  checkFirst: string;
+} {
+  for (const entry of MEMORY_LABELS) {
+    if (entry.pattern.test(path)) {
+      return {
+        label: entry.label,
+        group: entry.group,
+        description: entry.description,
+        checkFirst: entry.checkFirst,
+      };
+    }
+  }
+  const group: MemoryGroupKind = path.startsWith("memorygpu/")
+    ? "gpu"
+    : path.startsWith("script/")
+      ? "scripts"
+      : "engine";
+  const tail = path.split("/").slice(-1)[0] ?? path;
+  return {
+    label: tail,
+    group,
+    description: `Engine memory counter (${path}).`,
+    checkFirst: "Compare across two captures with Memory Leak Diff to spot unexpected growth.",
+  };
+}
+
+export function extractMemorySnapshot(model: ViewerModel): MemorySnapshot {
+  const counters = model.counters ?? [];
+  const byPath = new Map<string, ViewerCounter>();
+  for (const c of counters) {
+    if (c.path) byPath.set(c.path, c);
+  }
+
+  const processUsedMb = bytesToMb(byPath.get("frame_stats/basic/memory_used_bytes")?.value);
+  const processFreeMb = bytesToMb(byPath.get("frame_stats/basic/memory_free_bytes")?.value);
+  const microprofilerBufferMb = bytesToMb(byPath.get("microprofiler/memory_used_bytes")?.value);
+  const gameAppEstimatedMb =
+    processUsedMb !== null
+      ? round2(Math.max(0, processUsedMb - (microprofilerBufferMb ?? 0)))
+      : null;
+
+  const gpuTotalMb = bytesToMb(byPath.get("memorygpu/total")?.value);
+  const cpuTrackedMb = bytesToMb(byPath.get("memory/total")?.value);
+  const experienceScriptMb = bytesToMb(byPath.get("script/experience/default/total_bytes")?.value);
+  const coreScriptMb = bytesToMb(byPath.get("script/experience/core/total_bytes")?.value);
+
+  const instVal = byPath.get("instance_count/instance")?.value;
+  const partVal = byPath.get("instance_count/part")?.value;
+  const instanceCount = typeof instVal === "number" ? instVal : null;
+  const partCount = typeof partVal === "number" ? partVal : null;
+
+  const rawItems: Array<{ path: string; bytes: number }> = [];
+  for (const c of counters) {
+    const path = c.path;
+    const val = c.value;
+    if (!path || typeof val !== "number" || val < 64 * 1024) continue;
+    if (EXCLUDED_MEMORY_PATHS.has(path)) continue;
+
+    const isMemPath =
+      path.startsWith("memorygpu/") ||
+      path.startsWith("memory/") ||
+      (path.startsWith("script/") && path.endsWith("/total_bytes"));
+    if (!isMemPath) continue;
+
+    rawItems.push({ path, bytes: val });
+  }
+
+  // Deduplicate exact paths (keep latest/largest)
+  const dedup = new Map<string, number>();
+  for (const item of rawItems) {
+    dedup.set(item.path, Math.max(dedup.get(item.path) ?? 0, item.bytes));
+  }
+
+  const totalBytes = [...dedup.values()].reduce((a, b) => a + b, 0);
+  const categories: MemoryCategoryNode[] = [...dedup.entries()]
+    .map(([path, bytes]) => {
+      const info = describeMemoryPath(path);
+      return {
+        path,
+        label: info.label,
+        group: info.group,
+        bytes,
+        mb: round2(bytes / BYTES_PER_MB),
+        sharePct: totalBytes > 0 ? round2((bytes / totalBytes) * 100) : 0,
+        description: info.description,
+        checkFirst: info.checkFirst,
+      };
+    })
+    .sort((a, b) => b.bytes - a.bytes);
+
+  const allocHistory = byPath.get("frame_stats/basic/alloc_count")?.history ?? [];
+  let totalAllocCount = 0;
+  let peakAllocCount = 0;
+  let peakAllocFrameIndex: number | null = null;
+  allocHistory.forEach((count, idx) => {
+    totalAllocCount += count;
+    if (count > peakAllocCount) {
+      peakAllocCount = count;
+      peakAllocFrameIndex = idx;
+    }
+  });
+  const allocations: AllocationSummary = {
+    perFrameCounts: allocHistory,
+    totalAllocCount,
+    peakAllocCount,
+    peakAllocFrameIndex,
+  };
+
+  return {
+    capturedAt: model.captureTime ?? null,
+    processUsedMb,
+    processFreeMb,
+    microprofilerBufferMb,
+    gameAppEstimatedMb,
+    gpuTotalMb,
+    cpuTrackedMb,
+    experienceScriptMb,
+    coreScriptMb,
+    instanceCount,
+    partCount,
+    categories,
+    allocations,
+  };
+}
+
 /**
  * Decodes modern Roblox MicroProfiler captures (LibMP 1.1 HTML/GPRX) directly
  * in Node.js using Roblox's official vendored LibMP WebAssembly runtime.
@@ -288,6 +616,8 @@ export class LibMpParser implements DumpParser {
         .map((f) => f.cpuWaitsForGpuMs)
         .filter((v): v is number => v !== null);
 
+      const memory = extractMemorySnapshot(model);
+
       return {
         parserName: this.name,
         parserVersion: "1.1",
@@ -307,6 +637,7 @@ export class LibMpParser implements DumpParser {
           frames.length === 0
             ? "LibMP opened the dump, but no complete frames were found."
             : null,
+        memory,
       };
     } finally {
       session.Dispose();

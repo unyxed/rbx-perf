@@ -1087,6 +1087,101 @@ a:focus-visible {
   text-decoration: underline;
 }
 
+/* Memory Treemap & Gauges */
+.mem-tag-gpu { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.mem-tag-scripts { color: var(--status-warn); background: var(--status-warn-bg); border-color: transparent; }
+.mem-tag-engine { color: var(--status-pass); background: var(--status-pass-bg); border-color: transparent; }
+
+.ram-gauge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ram-gauge {
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.ram-gauge-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+
+.ram-track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ram-fill { height: 100%; }
+.ram-fill.safe { background: var(--status-pass); }
+.ram-fill.warn { background: var(--status-warn); }
+.ram-fill.danger { background: var(--status-fail); }
+
+.treemap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 220px;
+  align-content: flex-start;
+}
+
+.tm-tile {
+  appearance: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 68px;
+  min-width: 110px;
+  color: var(--ink-primary);
+  transition: border-color 120ms ease;
+}
+
+.tm-tile:hover,
+.tm-tile.active {
+  border-color: var(--border-strong);
+}
+
+.tm-tile.group-gpu { background: var(--accent-soft); }
+.tm-tile.group-scripts { background: var(--status-warn-bg); }
+.tm-tile.group-engine { background: var(--status-pass-bg); }
+
+.tm-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.tm-val {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--ink-secondary);
+  margin-top: 4px;
+}
+
+.mem-detail-bar {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .hidden { display: none !important; }
 
 @media (max-width: 1040px) {

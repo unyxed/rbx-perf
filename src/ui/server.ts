@@ -10,10 +10,12 @@ import { auditSession } from "../core/audit-service.js";
 import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { importMicroProfilerDump } from "../core/import-service.js";
+import { diffSessionMemory, getSessionMemory } from "../core/memory-service.js";
 import { PresetStore } from "../core/presets.js";
 import { lookupScope } from "../core/scope-kb.js";
 import type { SessionStore } from "../core/session-store.js";
-import { SCHEMA_VERSION, type BridgeHeartbeatPayload } from "../core/types.js";
+import { SCHEMA_VERSION, type AssetCensusDocument, type BridgeHeartbeatPayload } from "../core/types.js";
 import { startWatchSession, type WatchController, type WatchEvent } from "../core/watch-service.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
 
@@ -203,6 +205,69 @@ export function createUiServer(deps: UiDeps): Server {
       if (method === "GET" && pathname === "/api/scopes/lookup") {
         const name = reqUrl.searchParams.get("name") ?? "";
         sendJson(res, 200, lookupScope(name));
+        return;
+      }
+
+      // API: memory treemap & X-Ray allocations
+      const memMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/memory$/);
+      if (method === "GET" && memMatch?.[1]) {
+        const sessionId = decodeURIComponent(memMatch[1]);
+        if (!isSafeSegment(sessionId)) {
+          sendJson(res, 400, { error: "Invalid session ID" });
+          return;
+        }
+        const view = await getSessionMemory(deps.store, deps.parserRegistry, sessionId);
+        sendJson(res, 200, view);
+        return;
+      }
+
+      // API: memory leak diff
+      if (method === "GET" && pathname === "/api/memory-diff") {
+        const baselineId = reqUrl.searchParams.get("baseline");
+        const candidateId = reqUrl.searchParams.get("candidate");
+        if (!baselineId || !candidateId) {
+          sendJson(res, 400, { error: "Query params 'baseline' and 'candidate' are required." });
+          return;
+        }
+        const report = await diffSessionMemory(deps.store, deps.parserRegistry, baselineId, candidateId);
+        sendJson(res, 200, report);
+        return;
+      }
+
+      // API: import server/client MicroProfiler HTML dump
+      if (method === "POST" && pathname === "/api/import-dump") {
+        const body = await readBodyJson(req);
+        const html = typeof body.html === "string" ? body.html : "";
+        if (!html.trim()) {
+          sendJson(res, 400, { error: "Field 'html' is required." });
+          return;
+        }
+        const role = body.role === "client" ? "client" : "server";
+        const result = await importMicroProfilerDump(deps.store, deps.parserRegistry, html, {
+          role,
+          experience: typeof body.experience === "string" ? body.experience : undefined,
+          place: typeof body.place === "string" ? body.place : undefined,
+          label: typeof body.label === "string" ? body.label : undefined,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      // API: attach Studio asset-ID census JSON
+      const censusMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/asset-census$/);
+      if (method === "POST" && censusMatch?.[1]) {
+        const sessionId = decodeURIComponent(censusMatch[1]);
+        if (!isSafeSegment(sessionId)) {
+          sendJson(res, 400, { error: "Invalid session ID" });
+          return;
+        }
+        const doc = (await readBodyJson(req)) as unknown as AssetCensusDocument;
+        if (!doc || !Array.isArray(doc.assets)) {
+          sendJson(res, 400, { error: "Invalid asset census JSON (expected 'assets' array)." });
+          return;
+        }
+        await deps.store.saveAssetCensus(sessionId, doc);
+        sendJson(res, 200, { ok: true, sessionId, count: doc.assets.length });
         return;
       }
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AssetCensusDocument,
   ExperienceConfig,
   ExperienceSummaryView,
   HitchesDocument,
@@ -339,6 +340,18 @@ export class SessionStore {
     return true;
   }
 
+  async saveAssetCensus(sessionId: string, doc: AssetCensusDocument): Promise<void> {
+    const dir = (await this.resolveSessionDir(sessionId)) ?? this.sessionDir(sessionId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "asset-census.json"), JSON.stringify(doc, null, 2) + "\n", "utf8");
+  }
+
+  async readAssetCensus(sessionId: string): Promise<AssetCensusDocument | null> {
+    const dir = await this.resolveSessionDir(sessionId);
+    if (!dir) return null;
+    return readJsonFile<AssetCensusDocument>(join(dir, "asset-census.json"));
+  }
+
   private async toListEntry(
     dir: string,
     meta: SessionMeta,
@@ -349,6 +362,7 @@ export class SessionStore {
     const summary = await readJsonFile<SessionSummary>(join(dir, "summary.json"));
     return {
       sessionId: meta.sessionId,
+      role: meta.role ?? "client",
       experience: meta.experience || fallbackExp,
       place: meta.place || fallbackPlace,
       startedAt: meta.startedAt,

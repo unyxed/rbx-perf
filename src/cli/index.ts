@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import { AndroidUsbAdapter } from "../adapters/android-usb/adapter.js";
@@ -10,10 +11,12 @@ import { auditSession } from "../core/audit-service.js";
 import { runBenchmarkSandwich } from "../core/bench-service.js";
 import { buildDoctorReport, captureOnce } from "../core/capture-service.js";
 import { diffSessions } from "../core/diff-engine.js";
+import { importMicroProfilerDump } from "../core/import-service.js";
+import { diffSessionMemory, getSessionMemory } from "../core/memory-service.js";
 import { PresetStore } from "../core/presets.js";
 import { NodeCommandRunner } from "../core/process.js";
 import { SessionStore } from "../core/session-store.js";
-import { SCHEMA_VERSION } from "../core/types.js";
+import { SCHEMA_VERSION, type AssetCensusDocument } from "../core/types.js";
 import { startWatchSession } from "../core/watch-service.js";
 import { runMcpStdioServer } from "../mcp/server.js";
 import { ParserRegistry } from "../parsers/dump-parser.js";
@@ -28,6 +31,8 @@ import {
   formatCaptureResult,
   formatDiffReport,
   formatDoctorReport,
+  formatMemoryDiffReport,
+  formatMemoryView,
   formatSessionList,
   formatSessionSummary,
 } from "./format.js";
@@ -274,6 +279,82 @@ program
       }
     },
   );
+
+program
+  .command("memory <session-id>")
+  .description("Show on-device memory treemap breakdown, phone RAM gauges, and X-Ray allocation stats")
+  .action(async (sessionId: string) => {
+    const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+    const { store, parserRegistry } = createRuntime(globalOpts.sessionsDir);
+    const view = await getSessionMemory(store, parserRegistry, sessionId);
+    if (globalOpts.json) {
+      process.stdout.write(JSON.stringify(view, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatMemoryView(view) + "\n");
+    }
+  });
+
+program
+  .command("memory-diff <baseline-id> <candidate-id>")
+  .description("Compare memory counters between two sessions to detect leaks or regressions")
+  .action(async (baselineId: string, candidateId: string) => {
+    const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+    const { store, parserRegistry } = createRuntime(globalOpts.sessionsDir);
+    const report = await diffSessionMemory(store, parserRegistry, baselineId, candidateId);
+    if (globalOpts.json) {
+      process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatMemoryDiffReport(report) + "\n");
+    }
+  });
+
+program
+  .command("import-dump <html-file>")
+  .description("Import a Server or Client MicroProfiler .html dump into rbx-perf")
+  .option("--role <role>", "client | server", "server")
+  .option("--experience <slug>", "Experience folder name")
+  .option("--place <slug>", "Place folder name")
+  .option("--label <text>", "Session label")
+  .option("--tag <label>", "Tag (repeatable)", collectList, [])
+  .action(
+    async (
+      htmlFile: string,
+      cmdOpts: { role: string; experience?: string; place?: string; label?: string; tag: string[] },
+    ) => {
+      const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+      const { store, parserRegistry } = createRuntime(globalOpts.sessionsDir);
+      const html = await readFile(resolve(htmlFile), "utf8");
+      const role = cmdOpts.role === "client" ? "client" : "server";
+      const result = await importMicroProfilerDump(store, parserRegistry, html, {
+        role,
+        experience: cmdOpts.experience,
+        place: cmdOpts.place,
+        label: cmdOpts.label,
+        tags: cmdOpts.tag,
+      });
+      if (globalOpts.json) {
+        process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+      } else {
+        process.stdout.write(formatCaptureResult(result) + "\n");
+      }
+    },
+  );
+
+program
+  .command("import-assets <session-id> <census-json>")
+  .description("Attach a StudioAssetCensus.luau JSON file to a session for per-asset-ID inspection")
+  .action(async (sessionId: string, censusFile: string) => {
+    const globalOpts = program.opts<{ json: boolean; sessionsDir: string }>();
+    const { store } = createRuntime(globalOpts.sessionsDir);
+    const raw = await readFile(resolve(censusFile), "utf8");
+    const doc = JSON.parse(raw) as AssetCensusDocument;
+    await store.saveAssetCensus(sessionId, doc);
+    if (globalOpts.json) {
+      process.stdout.write(JSON.stringify({ ok: true, sessionId, count: doc.assets.length }, null, 2) + "\n");
+    } else {
+      process.stdout.write(`Attached ${doc.assets.length} asset IDs to ${sessionId}\n`);
+    }
+  });
 
 program
   .command("audit <session-id>")

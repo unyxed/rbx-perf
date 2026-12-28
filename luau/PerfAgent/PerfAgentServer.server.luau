@@ -3,8 +3,10 @@
 -- Exits immediately with zero cost unless ServerStorage attribute "PerfAgentBridgeUrl" is set.
 
 local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
+local Stats = game:GetService("Stats")
 
 local bridgeUrl = ServerStorage:GetAttribute("PerfAgentBridgeUrl")
 if type(bridgeUrl) ~= "string" or bridgeUrl == "" then
@@ -24,6 +26,11 @@ remote.OnServerEvent:Connect(function(player: Player, payload: any)
 
 	payload.clientId = tostring(player.UserId)
 	payload.placeId = tostring(game.PlaceId)
+	payload.stats = type(payload.stats) == "table" and payload.stats or {}
+	payload.stats.serverMemoryMb = Stats:GetTotalMemoryUsageMb()
+	payload.stats.physicsFps = workspace:GetRealPhysicsFPS()
+	payload.stats.dataSendKbps = Stats.DataSendKbps
+	payload.stats.playerCount = #Players:GetPlayers()
 
 	local ok, encoded = pcall(HttpService.JSONEncode, HttpService, payload)
 	if not ok then

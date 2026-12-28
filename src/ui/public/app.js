@@ -5,6 +5,7 @@
     experiences: "Experiences",
     live: "Live Monitor",
     hitches: "Hitch Inbox",
+    memory: "Memory & Server",
     diff: "Session Diff",
     workbench: "A/B Workbench",
   };
@@ -514,14 +515,139 @@
     $("session-select").innerHTML = html;
     $("diff-baseline").innerHTML = html;
     $("diff-candidate").innerHTML = html;
+    if ($("mem-session-select")) $("mem-session-select").innerHTML = html;
+    if ($("mem-diff-base")) $("mem-diff-base").innerHTML = html;
+    if ($("mem-diff-cand")) $("mem-diff-cand").innerHTML = html;
 
     if (prev && list.some((s) => s.sessionId === prev)) $("session-select").value = prev;
     if (list.length >= 2) {
       $("diff-baseline").value = list[1].sessionId;
       $("diff-candidate").value = list[0].sessionId;
+      if ($("mem-diff-base")) $("mem-diff-base").value = list[1].sessionId;
+      if ($("mem-diff-cand")) $("mem-diff-cand").value = list[0].sessionId;
     }
     if ($("session-select").value) {
       void loadSession($("session-select").value);
+      if ($("mem-session-select")) {
+        $("mem-session-select").value = $("session-select").value;
+        void loadMemory($("session-select").value);
+      }
+    }
+  }
+
+  async function loadMemory(sessionId) {
+    const map = $("mem-treemap");
+    if (!sessionId || !map) return;
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/memory`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      map.innerHTML = `<div class="empty-state">${escapeHtml(err.error || "No memory data available for this session.")}</div>`;
+      return;
+    }
+    const view = await res.json();
+    const m = view.memory;
+    $("mem-role-pill").textContent = (view.role || "client").toUpperCase();
+    $("mem-observer-pill").textContent = `MP Buffer: ${m.microprofilerBufferMb ?? "—"} MB`;
+    $("mem-game-mb").textContent = m.gameAppEstimatedMb !== null ? `${m.gameAppEstimatedMb} MB` : "—";
+    $("mem-gpu-mb").textContent = m.gpuTotalMb !== null ? `${m.gpuTotalMb} MB` : "—";
+    $("mem-script-mb").textContent = m.experienceScriptMb !== null ? `${m.experienceScriptMb} MB` : "—";
+    $("mem-core-sub").textContent = `Core VM: ${m.coreScriptMb ?? "—"} MB`;
+    $("mem-instances").textContent = m.instanceCount !== null ? m.instanceCount.toLocaleString() : "—";
+    $("mem-parts-sub").textContent = `Parts: ${m.partCount !== null ? m.partCount.toLocaleString() : "—"}`;
+
+    // Phone RAM gauges
+    const gauges = view.ramGauges || [];
+    $("mem-ram-gauges").innerHTML = gauges.length
+      ? `<div class="panel-header"><span class="section-title">Phone RAM Budget (Game + App, excluding MP buffer)</span></div>
+         <div class="ram-gauge-grid">${gauges
+           .map(
+             (g) => `
+           <div class="ram-gauge">
+             <div class="ram-gauge-head"><span>${escapeHtml(g.label)}</span><span class="mono">${g.usedPct}%</span></div>
+             <div class="ram-track"><div class="ram-fill ${g.status}" style="width:${Math.min(100, g.usedPct)}%"></div></div>
+           </div>`,
+           )
+           .join("")}</div>`
+      : `<div class="muted small">RAM gauge unavailable (process memory counter missing).</div>`;
+
+    // Treemap tiles
+    const cats = (m.categories || []).slice(0, 18);
+    if (!cats.length) {
+      map.innerHTML = `<div class="empty-state">No memory categories found in this dump.</div>`;
+    } else {
+      map.innerHTML = cats
+        .map(
+          (c, idx) => `
+          <button class="tm-tile group-${c.group}" data-cat-idx="${idx}" type="button" style="flex: ${Math.max(1, c.sharePct)} 1 ${Math.max(115, Math.min(360, c.sharePct * 12))}px;">
+            <span class="tm-title">${escapeHtml(c.label)}</span>
+            <span class="tm-val">${c.mb.toFixed(1)} MB · ${c.sharePct.toFixed(1)}%</span>
+          </button>`,
+        )
+        .join("");
+      const detail = $("mem-detail-bar");
+      map.querySelectorAll(".tm-tile").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          map.querySelectorAll(".tm-tile").forEach((t) => t.classList.remove("active"));
+          btn.classList.add("active");
+          const c = cats[Number(btn.dataset.catIdx)];
+          if (!c) return;
+          detail.classList.remove("hidden");
+          detail.innerHTML = `
+            <div><strong>${escapeHtml(c.label)}</strong> <span class="mono muted">(${escapeHtml(c.path)})</span> — <span class="mono">${c.mb.toFixed(2)} MB (${c.sharePct.toFixed(1)}%)</span></div>
+            <div class="muted small">${escapeHtml(c.description)}</div>
+            <div class="small"><strong>Check first:</strong> ${escapeHtml(c.checkFirst)}</div>
+          `;
+        });
+      });
+    }
+
+    // X-Ray allocation bar chart
+    const counts = m.allocations?.perFrameCounts || [];
+    const svg = $("chart-allocs");
+    if (counts.length) {
+      const maxC = Math.max(...counts, 1);
+      const bw = 580 / counts.length;
+      svg.innerHTML = counts
+        .map((val, i) => {
+          const h = Math.max(2, (val / maxC) * 130);
+          const x = 10 + i * bw;
+          const y = 140 - h;
+          const color = val >= maxC * 0.75 ? "var(--status-warn)" : "var(--accent)";
+          return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(2, bw - 2).toFixed(1)}" height="${h.toFixed(1)}" fill="${color}" rx="1"/>`;
+        })
+        .join("");
+    } else {
+      svg.innerHTML = "";
+    }
+
+    // Attached Studio asset census
+    const assetsEl = $("mem-assets-list");
+    const assets = view.assetCensus?.assets || [];
+    if (!assets.length) {
+      assetsEl.innerHTML = `<div class="muted small">No Studio asset-ID census attached to this session yet.</div>`;
+    } else {
+      assetsEl.innerHTML = `<table class="data-table">
+        <thead><tr><th>Kind</th><th>Asset ID</th><th>Uses</th><th>Sample Path</th><th></th></tr></thead>
+        <tbody>${assets
+          .slice(0, 40)
+          .map(
+            (a) => `
+          <tr>
+            <td><span class="pill">${escapeHtml(a.kind)}</span></td>
+            <td class="mono small">${escapeHtml(a.assetId)}</td>
+            <td class="mono">${a.count}</td>
+            <td class="mono small muted">${escapeHtml(a.samplePath)}</td>
+            <td class="align-right"><button class="btn btn-ghost copy-asset-btn" data-copy="${escapeHtml(a.assetId)}" type="button">Copy</button></td>
+          </tr>`,
+          )
+          .join("")}</tbody></table>`;
+      assetsEl.querySelectorAll(".copy-asset-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          void navigator.clipboard?.writeText(btn.dataset.copy);
+          btn.textContent = "Copied";
+          setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+        });
+      });
     }
   }
 
@@ -919,6 +1045,58 @@
   $("session-select").addEventListener("change", (e) => {
     state.selectedKey = null;
     void loadSession(e.target.value);
+  });
+  $("mem-session-select").addEventListener("change", (e) => {
+    void loadMemory(e.target.value);
+  });
+  $("btn-mem-diff").addEventListener("click", async () => {
+    const b = $("mem-diff-base").value;
+    const c = $("mem-diff-cand").value;
+    if (!b || !c) return;
+    const res = await fetch(`/api/memory-diff?baseline=${encodeURIComponent(b)}&candidate=${encodeURIComponent(c)}`);
+    const report = await res.json();
+    const out = $("mem-diff-result");
+    if (!res.ok) {
+      out.textContent = report.error || "Memory diff failed.";
+      return;
+    }
+    const rows = (report.categoryChanges || [])
+      .slice(0, 6)
+      .map((r) => `<tr><td class="mono small">${escapeHtml(r.label)}</td><td class="mono small">${r.baselineMb} → ${r.candidateMb} MB</td><td class="mono small ${r.deltaMb > 0 ? "delta-neg" : "delta-pos"}">${r.deltaMb > 0 ? "+" : ""}${r.deltaMb} MB</td></tr>`)
+      .join("");
+    out.innerHTML = `<div class="verdict-banner ${report.verdict === "IMPROVED" ? "IMPROVED" : report.verdict === "STABLE" ? "NO_CHANGE" : "INCONCLUSIVE_THERMAL"}"><span>${escapeHtml(report.verdict)}</span></div>
+      <div>${(report.reasons || []).map((r) => escapeHtml(r)).join(" · ")}</div>
+      ${rows ? `<table class="data-table" style="margin-top:8px;"><tbody>${rows}</tbody></table>` : ""}`;
+  });
+  $("input-import-server-dump").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const html = await file.text();
+    const res = await fetch("/api/import-dump", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ html, role: "server", label: file.name.replace(/\.html$/i, "") }),
+    });
+    if (res.ok) {
+      const out = await res.json();
+      await refreshAll();
+      $("mem-session-select").value = out.sessionId;
+      await loadMemory(out.sessionId);
+    }
+    e.target.value = "";
+  });
+  $("input-import-assets").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    const sid = $("mem-session-select").value;
+    if (!file || !sid) return;
+    const doc = JSON.parse(await file.text());
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}/asset-census`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(doc),
+    });
+    if (res.ok) await loadMemory(sid);
+    e.target.value = "";
   });
   $("preset-select").addEventListener("change", (e) => {
     state.activePreset = e.target.value;

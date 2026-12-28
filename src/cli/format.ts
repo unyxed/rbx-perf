@@ -6,9 +6,11 @@ import type {
   CheckStatus,
   DiffReport,
   DoctorReport,
+  MemoryDiffReport,
   SessionListEntry,
   SessionSummary,
 } from "../core/types.js";
+import type { SessionMemoryView } from "../core/memory-service.js";
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
   pass: "PASS",
@@ -182,6 +184,51 @@ export function formatAuditReport(report: AuditReport): string {
     for (const s of report.topScopes.slice(0, 6)) {
       lines.push(
         `    - ${s.name} [${s.knowledge.category}] avg ${s.avgInclusiveMs} ms · ${s.knowledge.summary}`,
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatMemoryView(view: SessionMemoryView): string {
+  const m = view.memory;
+  const lines = [
+    `Memory: ${view.sessionId} (${view.role}, ${view.hitchId})`,
+    `  Process used: ${m.processUsedMb ?? "n/a"} MB  (MicroProfiler buffer: ${m.microprofilerBufferMb ?? "n/a"} MB · Est. Game+App: ${m.gameAppEstimatedMb ?? "n/a"} MB)`,
+    `  GPU total:    ${m.gpuTotalMb ?? "n/a"} MB  ·  CPU tracked: ${m.cpuTrackedMb ?? "n/a"} MB`,
+    `  Luau heap:    experience ${m.experienceScriptMb ?? "n/a"} MB  ·  core ${m.coreScriptMb ?? "n/a"} MB`,
+    `  Instances:    ${m.instanceCount ?? "n/a"}  ·  Parts: ${m.partCount ?? "n/a"}`,
+    `  X-Ray allocs: total=${m.allocations.totalAllocCount}  peak=${m.allocations.peakAllocCount} (frame ${m.allocations.peakAllocFrameIndex ?? "n/a"})`,
+    "",
+    "  Top memory categories:",
+  ];
+  for (const c of m.categories.slice(0, 12)) {
+    lines.push(
+      `    - ${c.label.padEnd(32)} ${c.mb.toFixed(2).padStart(7)} MB (${c.sharePct.toFixed(1).padStart(4)}%)  [${c.group}]`,
+    );
+  }
+  return lines.join("\n");
+}
+
+export function formatMemoryDiffReport(report: MemoryDiffReport): string {
+  const fmt = (v: number | null, unit = " MB") =>
+    v === null ? "n/a" : `${v > 0 ? "+" : ""}${v}${unit}`;
+  const lines = [
+    `Memory Diff: ${report.baselineId} -> ${report.candidateId}`,
+    `Verdict: ${report.verdict}`,
+    "",
+    ...report.reasons.map((r) => `  • ${r}`),
+    "",
+    `  Process used: ${fmt(report.deltas.processUsedMb)}`,
+    `  GPU total:    ${fmt(report.deltas.gpuTotalMb)}`,
+    `  Luau heap:    ${fmt(report.deltas.experienceScriptMb)}`,
+    `  Instances:    ${fmt(report.deltas.instanceCount, "")}`,
+  ];
+  if (report.categoryChanges.length > 0) {
+    lines.push("", "  Biggest category changes:");
+    for (const c of report.categoryChanges.slice(0, 10)) {
+      lines.push(
+        `    - ${c.label.padEnd(32)} ${c.baselineMb} -> ${c.candidateMb} MB (${fmt(c.deltaMb)})`,
       );
     }
   }

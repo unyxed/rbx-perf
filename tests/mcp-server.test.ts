@@ -52,7 +52,7 @@ describe("MCP server", () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it("registers all 12 MCP tools and serves doctor + list_sessions", async () => {
+  it("registers all 14 MCP tools and serves doctor + list_sessions", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
@@ -64,6 +64,8 @@ describe("MCP server", () => {
       "perf_get_hitch",
       "perf_list_sessions",
       "perf_list_toggles",
+      "perf_memory",
+      "perf_memory_diff",
       "perf_set_toggle",
       "perf_watch_start",
       "perf_watch_status",

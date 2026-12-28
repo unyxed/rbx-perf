@@ -60,6 +60,23 @@ export const BUILTIN_PRESETS: BudgetPreset[] = [
       lightingUpdateChunkLocal: 3,
     },
   },
+  {
+    slug: "server-60hz",
+    name: "Server (60 Hz Heartbeat)",
+    description: "Server-side budget for full match servers (no GPU budget).",
+    builtin: true,
+    minFpsAvg: 55,
+    minFpsLow1Pct: 45,
+    maxGpuMs: 0,
+    maxHitchMs: 25,
+    maxHitchesPerMin: 2,
+    maxTempC: 99,
+    scopeBudgets: {
+      Replicator_ProcessPackets: 8,
+      physicsStepped: 6,
+      WaitingHybridScriptsJob: 5,
+    },
+  },
 ];
 
 export interface UpsertPresetInput {
