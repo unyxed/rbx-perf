@@ -300,7 +300,22 @@
                 <video id="inspector-video" controls preload="metadata"></video>
               </div>
               <div id="inspector-viewer-wrap" class="viewer-wrap hidden">
-                <iframe id="inspector-iframe" title="Embedded LibMP 1.1 MicroProfiler Viewer"></iframe>
+                <div class="fg-toolbar">
+                  <div class="segmented" id="fg-renderer-switch" role="group" aria-label="Flame graph renderer">
+                    <button class="seg-btn active" data-renderer="native" type="button">Native (Fast)</button>
+                    <button class="seg-btn" data-renderer="raw" type="button">Raw Roblox Viewer</button>
+                  </div>
+                  <div class="toolbar-group" id="fg-native-controls">
+                    <input id="fg-search" class="input" type="search" placeholder="Highlight scope…" style="min-width:150px;padding:4px 8px;" />
+                    <button id="fg-btn-peak" class="btn btn-ghost" type="button">Peak Frame</button>
+                    <button id="fg-btn-reset" class="btn btn-ghost" type="button">Reset Zoom</button>
+                  </div>
+                </div>
+                <div id="fg-native-wrap">
+                  <canvas id="fg-canvas" class="fg-canvas" aria-label="Native LibMP 1.1 flame graph"></canvas>
+                  <div id="fg-detail" class="mem-detail-bar hidden"></div>
+                </div>
+                <iframe id="inspector-iframe" class="hidden" title="Embedded LibMP 1.1 MicroProfiler Viewer"></iframe>
               </div>
             </div>
           </div>
@@ -583,6 +598,7 @@
     </div>
   </div>
 
+  <script src="/flamegraph.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

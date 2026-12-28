@@ -18,6 +18,7 @@ import type { SessionStore } from "../core/session-store.js";
 import { SCHEMA_VERSION, type AssetCensusDocument, type BridgeHeartbeatPayload } from "../core/types.js";
 import { startWatchSession, type WatchController, type WatchEvent } from "../core/watch-service.js";
 import type { ParserRegistry } from "../parsers/dump-parser.js";
+import { LibMpParser } from "../parsers/libmp-parser.js";
 
 export interface UiDeps {
   adapter: DeviceAdapter;
@@ -98,6 +99,76 @@ export function createUiServer(deps: UiDeps): Server {
   let activeWatch: { controller: WatchController; sessionId: string } | null = null;
   let livePreviewConnected = false;
   const sseClients = new Set<ServerResponse>();
+  const liveSseClients = new Set<ServerResponse>();
+  let liveFrameTimer: NodeJS.Timeout | null = null;
+  let liveThermalTimer: NodeJS.Timeout | null = null;
+  let liveFrameInFlight = false;
+  let liveThermalInFlight = false;
+  const timelineParser = new LibMpParser();
+  const timelineCache = new Map<string, string>();
+
+  const broadcastLive = (payload: unknown) => {
+    const data = `data: ${JSON.stringify(payload)}\n\n`;
+    for (const client of liveSseClients) {
+      try {
+        client.write(data);
+      } catch {
+        liveSseClients.delete(client);
+      }
+    }
+  };
+
+  const stopLiveTimers = () => {
+    if (liveFrameTimer) {
+      clearInterval(liveFrameTimer);
+      liveFrameTimer = null;
+    }
+    if (liveThermalTimer) {
+      clearInterval(liveThermalTimer);
+      liveThermalTimer = null;
+    }
+  };
+
+  const startLiveTimers = () => {
+    if (liveFrameTimer || activeWatch || liveSseClients.size === 0) return;
+
+    const tickFrame = async () => {
+      if (liveFrameInFlight || activeWatch || liveSseClients.size === 0) return;
+      liveFrameInFlight = true;
+      try {
+        if (!livePreviewConnected) {
+          await deps.adapter.connect({ fix: false });
+          livePreviewConnected = true;
+        }
+        const frame = await deps.adapter.sampleFrameStats();
+        if (frame) broadcastLive({ type: "frame", sample: frame });
+      } catch (err) {
+        livePreviewConnected = false;
+        broadcastLive({ type: "error", message: (err as Error).message });
+      } finally {
+        liveFrameInFlight = false;
+      }
+    };
+
+    const tickThermal = async () => {
+      if (liveThermalInFlight || activeWatch || liveSseClients.size === 0 || !livePreviewConnected) {
+        return;
+      }
+      liveThermalInFlight = true;
+      try {
+        const thermal = await deps.adapter.sampleThermals();
+        if (thermal) broadcastLive({ type: "thermal", sample: thermal });
+      } catch {
+        // ignore transient thermal read failures
+      } finally {
+        liveThermalInFlight = false;
+      }
+    };
+
+    liveFrameTimer = setInterval(() => void tickFrame(), 100);
+    liveThermalTimer = setInterval(() => void tickThermal(), 2000);
+    void tickFrame().then(() => void tickThermal());
+  };
 
   const broadcast = (event: WatchEvent) => {
     const data = `data: ${JSON.stringify(event)}\n\n`;
@@ -123,7 +194,13 @@ export function createUiServer(deps: UiDeps): Server {
         res.end(html);
         return;
       }
-      if (method === "GET" && (pathname === "/styles.css" || pathname === "/app.js" || pathname === "/favicon.svg")) {
+      if (
+        method === "GET" &&
+        (pathname === "/styles.css" ||
+          pathname === "/app.js" ||
+          pathname === "/flamegraph.js" ||
+          pathname === "/favicon.svg")
+      ) {
         const file = pathname.slice(1);
         const ext = file.endsWith(".css") ? ".css" : file.endsWith(".svg") ? ".svg" : ".js";
         const content = await readFile(join(publicDir, file), "utf8");
@@ -414,6 +491,46 @@ export function createUiServer(deps: UiDeps): Server {
         return;
       }
 
+      // API: native flame-graph timeline JSON (exact official LibMP 1.1 data)
+      const timelineMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/capture\/([^/]+)\/timeline$/);
+      if (method === "GET" && timelineMatch?.[1] && timelineMatch?.[2]) {
+        const sessionId = decodeURIComponent(timelineMatch[1]);
+        const hitchId = decodeURIComponent(timelineMatch[2]);
+        if (!isSafeSegment(sessionId) || !isSafeSegment(hitchId)) {
+          sendJson(res, 400, { error: "Invalid identifier" });
+          return;
+        }
+        const cacheKey = `${sessionId}::${hitchId}`;
+        const cached = timelineCache.get(cacheKey);
+        if (cached) {
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+          });
+          res.end(cached);
+          return;
+        }
+        const sessionPath = (await deps.store.resolveSessionDir(sessionId)) ?? deps.store.sessionDir(sessionId);
+        const filePath = join(sessionPath, "captures", `${hitchId}.html`);
+        if (!existsSync(filePath)) {
+          sendJson(res, 404, { error: `Capture '${hitchId}' not found in '${sessionId}'` });
+          return;
+        }
+        const data = await timelineParser.extractTimeline(filePath);
+        const body = JSON.stringify(data);
+        if (timelineCache.size >= 4) {
+          const oldest = timelineCache.keys().next().value;
+          if (oldest) timelineCache.delete(oldest);
+        }
+        timelineCache.set(cacheKey, body);
+        res.writeHead(200, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        res.end(body);
+        return;
+      }
+
       // API: embedded local LibMP viewer HTML
       const viewerMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/capture\/([^/]+)\/viewer$/);
       if (method === "GET" && viewerMatch?.[1] && viewerMatch?.[2]) {
@@ -597,6 +714,25 @@ export function createUiServer(deps: UiDeps): Server {
         return;
       }
 
+      // API: live 10 Hz SSE stream (frame stats every 100ms via persistent shell; thermals every 2s)
+      if (method === "GET" && pathname === "/api/live/stream") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write(": connected\n\n");
+        liveSseClients.add(res);
+        startLiveTimers();
+        req.on("close", () => {
+          liveSseClients.delete(res);
+          if (liveSseClients.size === 0) {
+            stopLiveTimers();
+          }
+        });
+        return;
+      }
+
       // API: watch start/stop/status/events
       if (method === "GET" && pathname === "/api/watch/status") {
         sendJson(res, 200, { running: activeWatch !== null, sessionId: activeWatch?.sessionId ?? null });
@@ -607,6 +743,7 @@ export function createUiServer(deps: UiDeps): Server {
           sendJson(res, 409, { error: "A watch session is already running.", sessionId: activeWatch.sessionId });
           return;
         }
+        stopLiveTimers();
         livePreviewConnected = false;
         const body = await readBodyJson(req);
         const flags: Record<string, string> = {};

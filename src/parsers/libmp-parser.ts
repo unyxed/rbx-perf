@@ -14,6 +14,11 @@ import type {
   ParsedFrame,
   ScopeAllocationMetric,
   ScopeMetric,
+  TimelineDumpData,
+  TimelineFrameSummary,
+  TimelineSpanTuple,
+  TimelineThreadData,
+  TimelineTimerInfo,
 } from "../core/types.js";
 import type { DumpParser, ParseOptions } from "./dump-parser.js";
 
@@ -78,6 +83,7 @@ interface ViewerTimer {
   name: string;
   group: number;
   max?: number;
+  color?: string | number;
 }
 
 interface ViewerGroup {
@@ -895,6 +901,202 @@ export class LibMpParser implements DumpParser {
             : null,
         dumpMeta,
         memory,
+      };
+    } finally {
+      session.Dispose();
+    }
+  }
+
+  async extractTimeline(htmlPath: string): Promise<TimelineDumpData> {
+    const { runtime, tools } = await this.loadRuntime();
+    const session = await runtime.Session.OpenFromFile(resolve(htmlPath));
+    if (!session || !session.IsValid()) {
+      session?.Dispose();
+      throw new Error(`LibMP could not open capture file: ${htmlPath}`);
+    }
+
+    try {
+      const model = await tools.BuildViewerModel(session);
+      const completeFrames = model.frames.filter((f) => !f.incomplete);
+      const originMs = completeFrames[0]?.framestart ?? 0;
+      const cpuScale = model.global.tickToMsCpu;
+      const gpuScale = model.global.tickToMsGpu;
+      const hasGpuThread = model.threads.some((t) => Boolean(t.isGpu));
+
+      const GROUP_PALETTE: Record<string, string> = {
+        render: "#4f86c6",
+        gpu: "#3b9d8f",
+        scripts: "#c88a3b",
+        script: "#c88a3b",
+        physics: "#7c6ec4",
+        network: "#5c9e6e",
+        replication: "#5c9e6e",
+        audio: "#b56a8e",
+        ui: "#5f9ea0",
+        gui: "#5f9ea0",
+        streaming: "#8f8564",
+        animation: "#a378b5",
+      };
+
+      const timers: TimelineTimerInfo[] = model.timers.map((t) => {
+        const groupName = model.groups[t.group]?.name ?? "";
+        let color = "#5f7490";
+        if (typeof t.color === "string" && /^#[0-9a-fA-F]{6}$/.test(t.color)) {
+          color = t.color;
+        } else if (typeof t.color === "number" && Number.isFinite(t.color)) {
+          const hex = (t.color & 0xffffff).toString(16).padStart(6, "0");
+          color = `#${hex}`;
+        } else {
+          const lower = groupName.toLowerCase();
+          for (const [key, val] of Object.entries(GROUP_PALETTE)) {
+            if (lower.includes(key)) {
+              color = val;
+              break;
+            }
+          }
+        }
+        return { name: t.name || "unnamed", groupName, color };
+      });
+
+      const labelIndexMap = new Map<string, number>();
+      const labels: string[] = [];
+      const internLabel = (text: string): number => {
+        if (!text || text === "<unresolved_label>") return -1;
+        const existing = labelIndexMap.get(text);
+        if (existing !== undefined) return existing;
+        const idx = labels.length;
+        labels.push(text);
+        labelIndexMap.set(text, idx);
+        return idx;
+      };
+
+      const threadCount = model.threads.length;
+      const threadSpans: TimelineSpanTuple[][] = Array.from({ length: threadCount }, () => []);
+      const threadMaxDepth: number[] = Array.from({ length: threadCount }, () => 0);
+
+      const frames: TimelineFrameSummary[] = [];
+      let peakFrameIndex = 0;
+      let peakFrameMs = -1;
+
+      for (let fIdx = 0; fIdx < completeFrames.length; fIdx += 1) {
+        const f = completeFrames[fIdx]!;
+        const startMs = round2(f.framestart - originMs);
+        const endMs = round2(f.frameend - originMs);
+        const totalMs = round2(Math.max(0, endMs - startMs));
+        const rawGpuMs = f.frameendgpu - f.framestartgpu;
+        const gpuMs =
+          typeof f.driverGpuTimeMs === "number" && f.driverGpuTimeMs > 0
+            ? round2(f.driverGpuTimeMs)
+            : hasGpuThread && rawGpuMs >= 0
+              ? round2(rawGpuMs)
+              : null;
+        const cpuWaitsForGpuMs =
+          typeof f.cpuWaitsForGpu === "number" && f.cpuWaitsForGpu >= 0
+            ? round2(f.cpuWaitsForGpu)
+            : null;
+        const allocCount =
+          typeof (f as unknown as { allocationCount?: number }).allocationCount === "number"
+            ? (f as unknown as { allocationCount: number }).allocationCount
+            : 0;
+
+        if (totalMs > peakFrameMs) {
+          peakFrameMs = totalMs;
+          peakFrameIndex = fIdx;
+        }
+
+        frames.push({
+          index: fIdx,
+          startMs,
+          endMs,
+          totalMs,
+          gpuMs,
+          cpuWaitsForGpuMs,
+          allocCount,
+        });
+
+        for (let t = 0; t < f.tt.length && t < threadCount; t += 1) {
+          const isGpu = Boolean(model.threads[t]?.isGpu);
+          const scale = isGpu ? gpuScale : cpuScale;
+          if (!scale || scale <= 0) continue;
+          const types = f.tt[t];
+          const times = f.ts[t];
+          const indexes = f.ti[t];
+          const threadLabels = f.tl[t];
+          if (!types || !times || !indexes) continue;
+
+          const stack: Array<{ timerIdx: number; startMs: number; labelIdx: number }> = [];
+          const spans = threadSpans[t]!;
+
+          for (let i = 0; i < types.length; i += 1) {
+            const entryType = types[i];
+            const tick = times[i] ?? 0;
+            const idx = indexes[i] ?? -1;
+
+            if (entryType === LOG_LABEL) {
+              const rawLbl = threadLabels?.[idx];
+              if (rawLbl && stack.length > 0) {
+                stack[stack.length - 1]!.labelIdx = internLabel(rawLbl);
+              }
+              continue;
+            }
+
+            if (entryType === LOG_ENTER) {
+              if (idx >= 0 && idx < timers.length) {
+                stack.push({
+                  timerIdx: idx,
+                  startMs: tick * scale - originMs,
+                  labelIdx: -1,
+                });
+              }
+            } else if (entryType === LOG_LEAVE) {
+              if (idx < 0 || idx >= timers.length || stack.length === 0) continue;
+              const entry = stack.pop()!;
+              const end = tick * scale - originMs;
+              const spanStart = Math.max(0, entry.startMs);
+              const spanEnd = Math.max(spanStart, end);
+              const depth = stack.length;
+              if (depth > threadMaxDepth[t]!) {
+                threadMaxDepth[t] = depth;
+              }
+              spans.push([
+                Number(spanStart.toFixed(3)),
+                Number(spanEnd.toFixed(3)),
+                depth,
+                entry.timerIdx,
+                entry.labelIdx,
+              ]);
+            }
+          }
+        }
+      }
+
+      const threads: TimelineThreadData[] = model.threads
+        .map((meta, idx) => ({
+          id: meta.id,
+          name: meta.name || `Thread ${meta.id}`,
+          isGpu: Boolean(meta.isGpu),
+          maxDepth: threadMaxDepth[idx] ?? 0,
+          spans: (threadSpans[idx] ?? []).sort((a, b) => a[0] - b[0] || a[2] - b[2]),
+        }))
+        .filter((t) => t.spans.length > 0)
+        .sort((a, b) => {
+          if (a.isGpu !== b.isGpu) return a.isGpu ? -1 : 1;
+          return b.spans.length - a.spans.length;
+        });
+
+      const totalStartMs = frames[0]?.startMs ?? 0;
+      const totalEndMs = frames[frames.length - 1]?.endMs ?? 0;
+      const dumpMeta = extractDumpMetadata(model);
+
+      return {
+        placeId: dumpMeta.placeId,
+        totalStartMs,
+        totalEndMs,
+        peakFrameIndex,
+        frames,
+        timers,
+        labels,
+        threads,
       };
     } finally {
       session.Dispose();

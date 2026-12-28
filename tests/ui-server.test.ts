@@ -106,7 +106,14 @@ describe("UI server", () => {
     expect(indexHtml).toContain('data-role="server"');
     expect(indexHtml).toContain('data-view="memory"');
     expect(indexHtml).toContain('id="mem-alloc-scopes"');
+    expect(indexHtml).toContain('src="/flamegraph.js"');
+    expect(indexHtml).toContain('data-renderer="native"');
+    expect(indexHtml).toContain('data-renderer="raw"');
     expect(indexHtml).not.toContain('data-view="server"');
+
+    const fgRes = await fetch(`${baseUrl}/flamegraph.js`);
+    expect(fgRes.status).toBe(200);
+    expect(await fgRes.text()).toContain("RbxFlameGraph");
 
     const cssRes = await fetch(`${baseUrl}/styles.css`);
     expect(cssRes.status).toBe(200);
@@ -241,5 +248,29 @@ describe("UI server", () => {
     expect(json.watching).toBe(false);
     expect(json.frame?.fps).toBe(42.5);
     expect(json.thermal?.batteryTempC).toBe(31.4);
+  });
+
+  it("streams /api/live/stream as SSE with frame events", async () => {
+    const controller = new AbortController();
+    const res = await fetch(`${baseUrl}/api/live/stream`, { signal: controller.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let collected = "";
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        collected += decoder.decode(value, { stream: true });
+        if (collected.includes('"type":"frame"')) break;
+      }
+    } finally {
+      controller.abort();
+      reader.cancel().catch(() => {});
+    }
+    expect(collected).toContain('"type":"frame"');
+    expect(collected).toContain('"fps":42.5');
   });
 });

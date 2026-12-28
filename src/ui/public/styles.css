@@ -875,8 +875,35 @@ a:focus-visible {
   background: var(--bg-recessed);
 }
 
-.viewer-wrap.expanded iframe {
+.viewer-wrap.expanded iframe,
+.viewer-wrap.expanded .fg-canvas {
   height: 82vh;
+}
+
+.fg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.fg-canvas {
+  width: 100%;
+  height: 520px;
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-recessed);
+  cursor: crosshair;
+}
+
+.fg-detail-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Tables & Diff */

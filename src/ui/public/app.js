@@ -58,6 +58,7 @@
     $("btn-theme-light").classList.toggle("active", state.theme === "light");
     $("btn-theme-dark").classList.toggle("active", state.theme === "dark");
     localStorage.setItem("rbx-perf-theme", state.theme);
+    if (flameGraph) flameGraph.refreshTheme();
   }
 
   function updateBreadcrumb() {
@@ -95,6 +96,7 @@
     populateSessionSelectors();
     renderExperiencesView();
     updateBreadcrumb();
+    syncLiveStream();
     if (isServer && state.view === "live") void refreshBridge();
   }
 
@@ -109,9 +111,7 @@
       sec.classList.toggle("active", sec.id === `view-${view}`);
     });
     updateBreadcrumb();
-    if (view === "live" && state.role === "client" && !state.watching) {
-      void pollLivePreview();
-    }
+    syncLiveStream();
   }
 
   function openModal(id) {
@@ -1092,12 +1092,56 @@
     }
 
     const viewerUrl = `/api/sessions/${encodeURIComponent(sessionId)}/capture/${encodeURIComponent(hitch.hitchId)}/viewer`;
-    $("inspector-iframe").src = viewerUrl;
+    const timelineUrl = `/api/sessions/${encodeURIComponent(sessionId)}/capture/${encodeURIComponent(hitch.hitchId)}/timeline`;
+    state.currentViewerUrl = viewerUrl;
+    state.currentTimelineUrl = timelineUrl;
+
     $("inspector-viewer-wrap").classList.remove("hidden");
     $("btn-expand-viewer").classList.remove("hidden");
     const link = $("viewer-open-link");
     link.href = viewerUrl;
     link.classList.remove("hidden");
+
+    applyRendererMode();
+  }
+
+  let flameGraph = null;
+  function ensureFlameGraph() {
+    if (!flameGraph && window.RbxFlameGraph && $("fg-canvas")) {
+      flameGraph = new window.RbxFlameGraph($("fg-canvas"), $("fg-detail"), {
+        getKnowledge: (name) => state.scopeKnowledge[name] || null,
+      });
+    }
+    return flameGraph;
+  }
+
+  async function applyRendererMode() {
+    const mode = state.rendererMode || "native";
+    $("fg-renderer-switch")?.querySelectorAll("[data-renderer]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.renderer === mode);
+    });
+    const isNative = mode === "native";
+    $("fg-native-wrap")?.classList.toggle("hidden", !isNative);
+    $("fg-native-controls")?.classList.toggle("hidden", !isNative);
+    $("inspector-iframe")?.classList.toggle("hidden", isNative);
+
+    if (isNative) {
+      // Unload raw iframe so Roblox's AutoRedraw loop stops burning CPU
+      if ($("inspector-iframe")?.getAttribute("src")) {
+        $("inspector-iframe").removeAttribute("src");
+      }
+      const fg = ensureFlameGraph();
+      if (fg && state.currentTimelineUrl) {
+        fg.resize();
+        const url = state.currentTimelineUrl;
+        const res = await fetch(url);
+        if (res.ok && state.currentTimelineUrl === url) {
+          fg.setData(await res.json());
+        }
+      }
+    } else if (state.currentViewerUrl) {
+      $("inspector-iframe").src = state.currentViewerUrl;
+    }
   }
 
   function updateModeButtons() {
@@ -1188,7 +1232,7 @@
     $("kpi-fps").textContent = s.fps !== null ? s.fps.toFixed(1) : "—";
     $("kpi-framems").textContent = s.frameMsMax !== null ? `${s.frameMsMax.toFixed(1)} ms` : "—";
     state.framePoints.push(s.frameMsMax || s.frameMsAvg || 0);
-    if (state.framePoints.length > 60) state.framePoints.shift();
+    if (state.framePoints.length > 120) state.framePoints.shift();
     $("chart-framems-readout").textContent = `Latest: ${(s.frameMsMax || 0).toFixed(1)} ms`;
     drawSparkline("chart-framems", state.framePoints, {
       min: 0,
@@ -1224,28 +1268,30 @@
     }
   }
 
-  let livePreviewInFlight = false;
-  async function pollLivePreview() {
-    if (livePreviewInFlight || state.view !== "live" || state.role !== "client" || state.watching) {
-      return;
-    }
-    livePreviewInFlight = true;
-    try {
-      const res = await fetch("/api/live/sample");
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.watching) return;
-      if (data.frame) renderFrameSample(data.frame);
-      if (data.thermal) renderThermalSample(data.thermal);
-      if (data.frame || data.thermal) {
-        $("watch-state-label").textContent = "Live Preview (click Start Watch to record hitches & clips)";
-      } else if (data.error) {
-        $("watch-state-label").textContent = `Preview unavailable: ${data.error}`;
-      }
-    } catch {
-      // ignore transient network errors
-    } finally {
-      livePreviewInFlight = false;
+  let liveEventSource = null;
+  function syncLiveStream() {
+    const wantLive = state.view === "live" && state.role === "client" && !state.watching;
+    if (wantLive && !liveEventSource) {
+      liveEventSource = new EventSource("/api/live/stream");
+      $("watch-state-label").textContent = "Connecting 10 Hz Live Stream…";
+      liveEventSource.onmessage = (msg) => {
+        try {
+          const ev = JSON.parse(msg.data);
+          if (ev.type === "frame") {
+            renderFrameSample(ev.sample);
+            $("watch-state-label").textContent = "Live 10 Hz Stream (click Start Watch to record hitches & clips)";
+          } else if (ev.type === "thermal") {
+            renderThermalSample(ev.sample);
+          } else if (ev.type === "error") {
+            $("watch-state-label").textContent = `Live stream: ${ev.message}`;
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      };
+    } else if (!wantLive && liveEventSource) {
+      liveEventSource.close();
+      liveEventSource = null;
     }
   }
 
@@ -1255,6 +1301,7 @@
       const ev = JSON.parse(msg.data);
       if (ev.type === "started") {
         state.watching = true;
+        syncLiveStream();
         state.framePoints = [];
         state.tempPoints = [];
         state.hitchesCaptured = 0;
@@ -1282,6 +1329,7 @@
         $("watch-state-label").textContent = "Idle";
         appendLog(`Watch finished: ${ev.summary.sessionId}`, "pass");
         void refreshAll();
+        syncLiveStream();
       }
     };
   }
@@ -1475,6 +1523,22 @@
   $("btn-expand-viewer").addEventListener("click", () => {
     const expanded = $("inspector-viewer-wrap").classList.toggle("expanded");
     $("btn-expand-viewer").textContent = expanded ? "Compact Height" : "Expand Height";
+    if (flameGraph) flameGraph.resize();
+  });
+  $("fg-renderer-switch")?.querySelectorAll("[data-renderer]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.rendererMode = btn.dataset.renderer;
+      void applyRendererMode();
+    });
+  });
+  $("fg-search")?.addEventListener("input", (e) => {
+    if (flameGraph) flameGraph.setSearch(e.target.value);
+  });
+  $("fg-btn-peak")?.addEventListener("click", () => {
+    if (flameGraph) flameGraph.jumpToPeak();
+  });
+  $("fg-btn-reset")?.addEventListener("click", () => {
+    if (flameGraph) flameGraph.resetZoom();
   });
   $("btn-reparse").addEventListener("click", async () => {
     const id = $("session-select").value;
@@ -1611,10 +1675,6 @@
       <ul>${(report.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
     `;
   });
-
-  setInterval(() => {
-    if (state.view === "live" && state.role === "client" && !state.watching) void pollLivePreview();
-  }, 1500);
 
   setInterval(() => {
     if (state.view === "workbench" || (state.view === "live" && state.role === "server")) void refreshBridge();

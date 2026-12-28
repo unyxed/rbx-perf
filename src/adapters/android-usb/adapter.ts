@@ -6,6 +6,7 @@ import type {
   FrameSample,
   ThermalSample,
 } from "../../core/types.js";
+import { NodeCommandRunner } from "../../core/process.js";
 import type { ParserRegistry } from "../../parsers/dump-parser.js";
 import type { ConnectOptions, DeviceAdapter, DoctorOptions } from "../device-adapter.js";
 import {
@@ -15,6 +16,7 @@ import {
   parseRefreshRateHz,
 } from "./adb.js";
 import { getInstallHint, type HostPlatform } from "./install-hints.js";
+import { PersistentAdbShell } from "./persistent-shell.js";
 import {
   buildSurfaceFlingerLatencyShellCommand,
   findRobloxBlastLayer,
@@ -32,6 +34,7 @@ export interface AndroidUsbAdapterOptions {
   microProfilerPort?: number;
   fetchImpl?: typeof fetch;
   parserRegistry?: ParserRegistry;
+  usePersistentShell?: boolean;
 }
 
 export class AndroidUsbAdapter implements DeviceAdapter {
@@ -43,6 +46,8 @@ export class AndroidUsbAdapter implements DeviceAdapter {
   private readonly port: number;
   private readonly fetchFn: typeof fetch;
   private readonly parserRegistry?: ParserRegistry;
+  private readonly usePersistentShell: boolean;
+  private persistentShell: PersistentAdbShell | null = null;
   private activeDeviceId: string | null = null;
   private sessionStartMs = Date.now();
   private cachedBlastLayer: string | null = null;
@@ -56,6 +61,8 @@ export class AndroidUsbAdapter implements DeviceAdapter {
     this.port = options.microProfilerPort ?? DEFAULT_MICROPROFILER_PORT;
     this.fetchFn = options.fetchImpl ?? fetch;
     this.parserRegistry = options.parserRegistry;
+    this.usePersistentShell =
+      options.usePersistentShell ?? options.runner instanceof NodeCommandRunner;
     this.videoBuffer = new ScrcpyVideoBuffer(options.runner);
   }
 
@@ -426,9 +433,27 @@ export class AndroidUsbAdapter implements DeviceAdapter {
 
   async disconnect(): Promise<void> {
     await this.stopVideoBuffer();
+    this.persistentShell?.close();
+    this.persistentShell = null;
     this.activeDeviceId = null;
     this.cachedBlastLayer = null;
     this.lastSeenPresentNs = 0n;
+  }
+
+  private async runFastShell(serial: string, command: string, timeoutMs = 4000): Promise<string | null> {
+    if (this.usePersistentShell) {
+      if (!this.persistentShell) {
+        this.persistentShell = new PersistentAdbShell(serial);
+      }
+      try {
+        return await this.persistentShell.exec(command, timeoutMs);
+      } catch {
+        this.persistentShell?.close();
+        this.persistentShell = null;
+      }
+    }
+    const res = await this.adb.shell(serial, [command], timeoutMs);
+    return res.exitCode === 0 ? res.stdout : null;
   }
 
   private async discoverBlastLayer(serial: string): Promise<string | null> {
@@ -446,18 +471,18 @@ export class AndroidUsbAdapter implements DeviceAdapter {
     }
 
     const cmd = buildSurfaceFlingerLatencyShellCommand(this.cachedBlastLayer);
-    const res = await this.adb.shell(this.activeDeviceId, [cmd], 4000);
-    if (res.exitCode !== 0 || res.stdout.trim().length === 0) {
+    const stdout = await this.runFastShell(this.activeDeviceId, cmd, 2500);
+    if (stdout === null || stdout.trim().length === 0) {
       // Layer ID may have changed (e.g., Roblox restarted); re-discover once.
       this.cachedBlastLayer = await this.discoverBlastLayer(this.activeDeviceId);
       if (!this.cachedBlastLayer) return null;
-      const retry = await this.adb.shell(
+      const retryOut = await this.runFastShell(
         this.activeDeviceId,
-        [buildSurfaceFlingerLatencyShellCommand(this.cachedBlastLayer)],
-        4000,
+        buildSurfaceFlingerLatencyShellCommand(this.cachedBlastLayer),
+        2500,
       );
-      if (retry.exitCode !== 0) return null;
-      const parsedRetry = parseSurfaceFlingerLatency(retry.stdout, this.lastSeenPresentNs);
+      if (retryOut === null) return null;
+      const parsedRetry = parseSurfaceFlingerLatency(retryOut, this.lastSeenPresentNs);
       if (parsedRetry.newestPresentNs !== null) {
         this.lastSeenPresentNs = parsedRetry.newestPresentNs;
       }
@@ -465,7 +490,7 @@ export class AndroidUsbAdapter implements DeviceAdapter {
       return toFrameSample(Math.max(0, Date.now() - this.sessionStartMs), parsedRetry);
     }
 
-    const parsed = parseSurfaceFlingerLatency(res.stdout, this.lastSeenPresentNs);
+    const parsed = parseSurfaceFlingerLatency(stdout, this.lastSeenPresentNs);
     if (parsed.newestPresentNs !== null) {
       this.lastSeenPresentNs = parsed.newestPresentNs;
     }

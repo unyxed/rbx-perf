@@ -604,6 +604,44 @@ export interface AuditCheck {
   detail?: string;
 }
 
+export interface TimelineFrameSummary {
+  index: number;
+  startMs: number;
+  endMs: number;
+  totalMs: number;
+  gpuMs: number | null;
+  cpuWaitsForGpuMs: number | null;
+  allocCount: number;
+}
+
+export interface TimelineTimerInfo {
+  name: string;
+  groupName: string;
+  color: string;
+}
+
+/** Tuple: [startMs, endMs, depth, timerIdx, labelIdx] (labelIdx = -1 when none) */
+export type TimelineSpanTuple = [number, number, number, number, number];
+
+export interface TimelineThreadData {
+  id: number;
+  name: string;
+  isGpu: boolean;
+  maxDepth: number;
+  spans: TimelineSpanTuple[];
+}
+
+export interface TimelineDumpData {
+  placeId: string | null;
+  totalStartMs: number;
+  totalEndMs: number;
+  peakFrameIndex: number;
+  frames: TimelineFrameSummary[];
+  timers: TimelineTimerInfo[];
+  labels: string[];
+  threads: TimelineThreadData[];
+}
+
 export interface AuditReport {
   schemaVersion: string;
   sessionId: string;
